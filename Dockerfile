@@ -1,5 +1,3 @@
-ARG RUBY_VERSION=3.4.11
-
 FROM node:24.22.3 as node
 ENV USE_LOCAL_NODE=true
 
@@ -13,7 +11,7 @@ COPY scripts ./scripts
 RUN npm ci
 RUN make assets
 
-FROM ruby:"${RUBY_VERSION}" AS builder
+FROM ruby:3.4.11 AS builder
 ENV USE_LOCAL_RUBY=true
 
 # throw errors if Gemfile has been modified since Gemfile.lock
