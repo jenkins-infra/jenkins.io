@@ -1,0 +1,124 @@
+---
+layout: post
+title: "Best Practices for Continuous Automated Testing with Playwright and Jenkins"
+tags:
+- jenkins
+- testing
+- automation
+- playwright
+author: ukkuru
+description: "Learn practical best practices for running Playwright tests in Jenkins pipelines, from stable builds to readable reports."
+opengraph:
+  image: /images/post-images/playwright-jenkins/cover.png
+note: "This is a guest post."
+---
+
+A test suite that runs once a night and nobody trusts is not really automation. It is a weekly ritual that everyone quietly ignores. Continuous testing means every commit gets a meaningful answer within minutes, and the team believes that answer.
+
+Playwright and Jenkins can get you there, but only with some discipline. The tips below focus on habits that keep pipelines fast, honest, and easy to debug.
+
+== Prerequisites
+
+Get the basics right before touching the pipeline. Most flaky Jenkins runs trace back to a missing dependency or a browser version that does not match the project.
+
+* A Jenkins controller with at least one Linux agent that has the Docker CLI installed and permission to access a Docker daemon
+* A Playwright project with a committed playwright.config.ts file
+* A Git repository that Jenkins can clone through a stored credential
+* The Pipeline, Docker Pipeline, and JUnit plugins installed on the controller
+
+== Configuring the Jenkins Pipeline
+
+Put the pipeline definition in a Jenkinsfile at the root of the repository. When the pipeline lives in source control, every change to your test infrastructure goes through code review, the same way your test code does.
+
+[source,groovy]
+----
+pipeline {
+    agent {
+        docker {
+            image 'mcr.microsoft.com/playwright:v1.50.0-jammy'
+            reuseNode true
+        }
+    }
+    environment {
+        CI = 'true'
+    }
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+    stages {
+        stage('Install') {
+            steps {
+                sh 'npm ci'
+            }
+        }
+        stage('Test') {
+            steps {
+                sh 'npx playwright test'
+            }
+        }
+    }
+    post {
+        always {
+            junit 'test-results/junit.xml'
+            archiveArtifacts artifacts: 'playwright-report/**', allowEmptyArchive: true
+        }
+    }
+}
+----
+
+A few habits make this file hold up over time:
+
+* Match the Docker image tag to the exact @playwright/test version in your lock file. A version mismatch causes "browser not found" errors that eat an afternoon.
+* Use npm ci instead of npm install so the build installs exactly what the lock file records.
+* Always set a timeout. A hung browser should fail the build, not tie up an agent for hours.
+* Jenkins does not set CI for you. Add it to the environment block, because Playwright's config depends on it.
+
+== Executing Automated Tests
+
+Most of the real decisions belong in the Playwright config, not in Jenkins. Keep them there so the same setup works on a laptop and on an agent.
+
+[source,typescript]
+----
+import { defineConfig } from '@playwright/test';
+
+export default defineConfig({
+  retries: process.env.CI ? 2 : 0,
+  workers: process.env.CI ? 2 : undefined,
+  forbidOnly: !!process.env.CI,
+  timeout: 30_000,
+  use: {
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+  },
+  reporter: [
+    ['list'],
+    ['junit', { outputFile: 'test-results/junit.xml' }],
+    ['html', { open: 'never' }],
+  ],
+});
+----
+
+Here is what matters most when you run the suite:
+
+* Retry only in CI. Local runs should expose flakiness so someone fixes it. CI retries absorb network noise, and the retry still shows up in the report.
+* Retain traces only for failures. The `retain-on-failure` setting still records every test, then discards successful traces. To reduce recording overhead, use `on-first-retry` to trace only the first retry.
+* Write assertions that wait on their own, such as expect(locator).toBeVisible(). Hard sleeps are the most common source of timing flakiness.
+* Tag tests by the risk they guard against. Run a small smoke group on every commit and the full suite on merges to main.
+* Create test data inside each test. Shared accounts make parallel runs collide in confusing ways.
+* Turn on disableConcurrentBuilds for any suite that shares a staging environment.
+
+== Publishing Test Results
+
+A green build tells you little if nobody can see why a red one failed. Publish results where the team already looks, and make failures easy to open.
+
+* Publish JUnit XML with the junit step so Jenkins tracks trends and marks unstable builds.
+* Install the HTML Publisher plugin and publish the Playwright report. To support its JavaScript without weakening Jenkins' default artifact Content Security Policy, configure a separate link:/doc/book/security/user-content/#resource-root-url[Resource Root URL]. Alternatively, download the archived report and open it locally with `npx playwright show-report playwright-report`.
+* Send notifications only on failure. People stop reading alerts that arrive on every green build.
+* Review the trend graph every week. A test that fails one run in ten points to a problem in the suite, not bad luck.
+
+== Conclusion
+
+Continuous testing with Playwright and Jenkins works when the setup is predictable and a little boring. Pin your versions, keep the pipeline and config in code, retry in CI without hiding flakiness, tag tests by the risk they cover, and publish results where developers already look. Start with one smoke stage on every commit, then grow the suite as the team's trust grows.
+
+If your QA team also needs its testing expertise turned into clear, credible content, https://qualipulse.tech[QualiPulse] helps software and QA practitioners do exactly that.
