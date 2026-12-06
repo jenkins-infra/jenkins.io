@@ -1,0 +1,244 @@
+import { lstat, mkdir, readdir, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { build, createServer } from 'vite';
+import { compile } from 'sass';
+import { asciidocIconAssets } from '../scripts/asciidoc-icon-assets.mjs';
+import { linkTo, loadPages, productionOrigin } from './content.mjs';
+import { loadBlog } from './blog.mjs';
+import { loadHome } from './home.mjs';
+import { loadPublicFiles } from './public-files.mjs';
+import { loadProjects } from './projects.mjs';
+import { loadReleases, loadWarChecksum } from './releases.mjs';
+import { loadSecurity } from './security.mjs';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const repo = resolve(root, '..');
+const contentDir = join(repo, 'content');
+const scopeFile = '_react-preview/routes.json';
+function pageFile(route) {
+  if (route === '/') return 'index.html';
+  const path = decodeURIComponent(route.slice(1));
+  if (!route.startsWith('/') || !/^(?:doc|blog|download|changelog(?:-stable|-old|-stable-old|-preview|\.html)?|security|projects?)\//.test(path)
+      || /[\\\x00-\x1f]|\/\//.test(path) || path.split('/').some((part) => part === '.' || part === '..')
+      || !(path.endsWith('/') || path.endsWith('.html'))) throw new Error(`Invalid React route: ${route}`);
+  return path.endsWith('/') ? `${path}index.html` : path;
+}
+function checkAsset(path) {
+  if (typeof path !== 'string' || /[\\\x00-\x1f]/.test(path)
+      || path.split('/').some((part) => !part || part === '.' || part === '..')
+      || !/^(?:[\w.-]+\.(?:ico|pdf|png|svg|webmanifest|xml|rss)|\.well-known\/security\.txt|(?:_react-preview|images|doc\/book\/resources|changelog(?:-stable)?|security|projects?|download)\/.+)$/.test(path)
+      || path.endsWith('.html')) throw new Error(`Unexpected React asset: ${path}`);
+}
+const { values } = parseArgs({
+  options: {
+    'build-dir': { type: 'string', default: 'build' },
+    'output-dir': { type: 'string' },
+    'legacy-origin': { type: 'string', default: productionOrigin },
+    'release-history': { type: 'string' },
+    'lts-routes': { type: 'string' },
+    help: { type: 'boolean' },
+  },
+});
+
+if (values.help) {
+  console.log(`Usage: node website/build.mjs [--build-dir build] [--output-dir DIR] [--legacy-origin ${productionOrigin}|local]
+Output defaults to BUILD_DIR/react and must be a dedicated subdirectory of BUILD_DIR.
+The build root must be inside the checkout, separate from source trees and _site.
+Use --legacy-origin local when a combined preview supplies the other routes.`);
+  process.exit(0);
+}
+
+const buildDir = resolve(values['build-dir']);
+const output = values['output-dir'] ? resolve(values['output-dir']) : join(buildDir, 'react');
+const buildParts = relative(repo, buildDir).toLowerCase().split(sep);
+const outputParts = relative(buildDir, output).toLowerCase().split(sep);
+if (!buildParts[0] || ['..', 'content', 'website', '.git', 'node_modules'].includes(buildParts[0])
+  || !outputParts[0] || outputParts[0] === '..' || [...buildParts, ...outputParts].includes('_site')) {
+  throw new Error('Choose a dedicated preview directory under the build root, separate from sources and _site.');
+}
+
+let legacyOrigin = '';
+if (values['legacy-origin'] !== 'local') {
+  const url = new URL(values['legacy-origin']);
+  if (!['http:', 'https:'].includes(url.protocol) || url.href !== `${url.origin}/`) {
+    throw new Error('--legacy-origin must be an HTTP(S) origin or local.');
+  }
+  legacyOrigin = url.origin;
+}
+
+async function statIfPresent(path) {
+  return lstat(path).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
+async function checkPath(path, isFile = false) {
+  let current = repo;
+  const parts = relative(repo, path).split(sep);
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
+    const stat = await statIfPresent(current);
+    if (!stat) return;
+    const finalFile = isFile && index === parts.length - 1;
+    if (finalFile ? !stat.isFile() || stat.nlink > 1 : !stat.isDirectory()) {
+      throw new Error(`Unexpected file, directory, or link in preview output: ${current}`);
+    }
+  }
+}
+
+await checkPath(output);
+const priorFiles = new Set();
+if (await statIfPresent(output) && (await readdir(output)).length) {
+  const marker = join(output, scopeFile);
+  await checkPath(marker, true);
+  const old = await statIfPresent(marker) && JSON.parse(await readFile(marker, 'utf8'));
+  if (old?.renderer !== 'react' || !Array.isArray(old.routes)) {
+    throw new Error(`Refusing to write into a non-preview directory: ${output}`);
+  }
+  for (const { route } of old.routes) {
+    priorFiles.add(pageFile(route));
+  }
+  for (const path of old.assets ?? []) {
+    checkAsset(path);
+    priorFiles.add(path);
+  }
+}
+
+const { pages, nav, assets } = await loadPages(contentDir, legacyOrigin);
+const blog = await loadBlog(contentDir, legacyOrigin, assets);
+pages.push(...blog.pages);
+pages.push(await loadHome(contentDir, assets, blog.pages));
+const sections = await Promise.all([
+  loadProjects(contentDir, legacyOrigin, assets),
+  loadReleases(contentDir, legacyOrigin, assets, {
+    checksumFor: (version) => loadWarChecksum(version, { cacheDir: join(buildDir, 'war-checksums') }),
+  }),
+  loadSecurity(contentDir, legacyOrigin, assets),
+]);
+for (const section of sections) pages.push(...section.pages);
+const publicFiles = await loadPublicFiles(contentDir, pages, {
+  releaseHistory: values['release-history'], ltsRoutes: values['lts-routes'],
+});
+const stylePath = '_react-preview/docs.css';
+const bundle = await build({
+  root,
+  configFile: false,
+  publicDir: false,
+  build: {
+    write: false,
+    rollupOptions: {
+      input: join(root, 'docs.css'),
+      output: { assetFileNames: '_react-preview/[name][extname]' },
+    },
+  },
+  logLevel: 'warn',
+});
+const styles = bundle.output.find((item) => item.type === 'asset' && item.fileName === stylePath);
+if (!styles) throw new Error('Vite did not emit the preview stylesheet.');
+const files = new Map();
+function addFile(path, data) {
+  if (files.has(path)) throw new Error(`Duplicate React output: ${path}`);
+  files.set(path, data);
+}
+const releaseActions = await readFile(join(root, 'release-actions.mjs'));
+const siteShell = await readFile(join(repo, 'scripts/site-shell.mjs'));
+const legacyStyles = compile(join(contentDir, 'stylesheets/styles.scss'), { silenceDeprecations: ['import'] });
+const iconFiles = await Promise.all(asciidocIconAssets.map(async (path) =>
+  [`_react-preview/${path}`, await readFile(join(contentDir, path))]));
+for (const [path, data] of [[stylePath, styles.source], ['_react-preview/release-actions.mjs', releaseActions],
+  ['_react-preview/site-shell.mjs', siteShell],
+  ['_react-preview/code-copy.mjs', await readFile(join(repo, 'scripts/code-copy.mjs'))],
+  ['_react-preview/code-copy.css', await readFile(join(repo, 'scripts/code-copy.css'))],
+  ['_react-preview/styles.css', legacyStyles.css],
+  ['_react-preview/home-carousel.mjs', await readFile(join(root, 'home-carousel.mjs'))],
+  ['_react-preview/blog-controls.mjs', await readFile(join(root, 'blog-controls.mjs'))],
+  ...iconFiles, ...blog.files, ...publicFiles, ...sections.flatMap(({ files }) => [...files])]) {
+  checkAsset(path);
+  addFile(path, data);
+}
+const assetPaths = new Set(files.keys());
+for (const path of assets) {
+  checkAsset(path);
+  if (!assetPaths.has(path)) addFile(path, await readFile(join(contentDir, path)));
+  assetPaths.add(path);
+}
+
+const published = new Set(pages.map(({ route }) => route));
+function hrefFor(href, route) {
+  if (/^(?:#|\?|\/\/|[a-z][a-z\d+.-]*:)/i.test(href)) return href;
+  const { pathname, search, hash } = new URL(href, productionOrigin + route);
+  const directory = pathname.replace(/\/index\.html$/, '/').replace(/\/?$/, '/');
+  if (published.has(pathname)) return pathname + search + hash;
+  if (published.has(directory)) return directory + search + hash;
+  if (assetPaths.has(decodeURIComponent(pathname.slice(1)))) return pathname + search + hash;
+  return linkTo(href, route, legacyOrigin);
+}
+
+const vite = await createServer({
+  root,
+  configFile: false,
+  publicDir: false,
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true, include: [] },
+  server: { middlewareMode: true, watch: null, ws: false },
+});
+try {
+  const { renderPage } = await vite.ssrLoadModule('/layout.jsx');
+  for (const page of pages) {
+    const path = pageFile(page.route);
+    addFile(path, renderPage({
+      page, nav, stylePath,
+      hrefFor: (href) => hrefFor(href, page.route),
+      canonical: productionOrigin + page.route,
+    }));
+  }
+} finally {
+  await vite.close();
+}
+files.set(scopeFile, `${JSON.stringify({
+  renderer: 'react',
+  routes: pages.map(({ route, source, redirect }) => ({
+    route, ...(source && { source: `content/${source}` }), ...(redirect && { redirect }),
+  })),
+  assets: [...assetPaths].sort(),
+}, null, 2)}\n`);
+
+const stale = [];
+async function checkOwnership(directory) {
+  if (!(await statIfPresent(directory))) return;
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    const key = relative(output, path);
+    if (entry.isDirectory()) await checkOwnership(path);
+    else if (!files.has(key)) {
+      if (!priorFiles.has(key)) throw new Error(`Unexpected file in preview: ${path}. Use an empty output directory.`);
+      await checkPath(path, true);
+      stale.push(path);
+    }
+  }
+}
+
+await checkOwnership(output);
+for (const path of files.keys()) await checkPath(join(output, path), true);
+// Remove stale paths before writes in case an archive's spelling changed on a case-insensitive filesystem.
+for (const path of stale) await unlink(path);
+for (const path of stale) {
+  for (let directory = dirname(path); directory !== output; directory = dirname(directory)) {
+    try {
+      await rmdir(directory);
+    } catch (error) {
+      if (error.code === 'ENOTEMPTY') break;
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+}
+for (const [path, data] of files) {
+  if (path === scopeFile) continue;
+  const destination = join(output, path);
+  await mkdir(dirname(destination), { recursive: true });
+  await writeFile(destination, data);
+}
+await writeFile(join(output, scopeFile), files.get(scopeFile));
+console.log(`React preview: ${pages.length} pages (${blog.pages.length} blog routes) → ${relative(repo, output)}`);

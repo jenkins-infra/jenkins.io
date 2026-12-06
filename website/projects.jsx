@@ -1,0 +1,204 @@
+import React from 'react';
+
+const gsoc = '/projects/gsoc/';
+const jep14 = 'https://github.com/jenkinsci/jep/tree/master/jep/14';
+const stackshare = 'https://stackshare.io/jenkins';
+
+function Html({ html }) {
+  return html && <div dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function People({ people, hrefFor }) {
+  return people.map(({ name, route }, index) => (
+    <React.Fragment key={index}>
+      {index > 0 && ', '}{route ? <a href={hrefFor(route)}>{name}</a> : name}
+    </React.Fragment>
+  ));
+}
+
+function Ideas({ page, hrefFor }) {
+  const { year } = page.metadata;
+  const groups = [
+    ['Accepted ideas', (idea) => idea.status === 'published', false],
+    ['Draft project ideas', (idea) => year === 2019 ? idea.status !== 'published' : idea.status === 'draft', false],
+    ['Ongoing discussion', (idea) => year !== 2019 && idea.status === 'discussion', true],
+  ];
+  return <>
+    <img src={page.logo} alt="Jenkins Google Summer of Code" width="128" />
+    <p>This page lists project ideas for Google Summer of Code {year}. See the <a href={gsoc}>Jenkins GSoC page</a> for application information.</p>
+    <p>To add an idea, see <a href={`${gsoc}proposing-project-ideas/`}>Proposing project ideas</a>.</p>
+    {groups.map(([label, match, discussion]) => {
+      const ideas = page.ideas.filter(match);
+      return ideas.length > 0 && <section key={label}>
+        <h2>{label}</h2>
+        <table>
+          <thead><tr><th scope="col">Project</th><th scope="col">Category</th>{!discussion && <th scope="col">Skills to study/improve</th>}</tr></thead>
+          <tbody>{ideas.map((idea) => <tr key={idea.route}>
+            <td>
+              <a href={discussion && idea.discussion ? hrefFor(idea.discussion) : idea.route}><strong>{idea.title}</strong></a>
+              {idea.goal && <><br />{idea.goal}</>}
+              {!discussion && idea.mentors.length > 0 && <><br /><strong>Potential mentors: </strong><People people={idea.mentors} hrefFor={hrefFor} /></>}
+            </td>
+            <td>{idea.category ?? 'Undefined'}</td>
+            {!discussion && <td>{idea.skills.join(', ')}</td>}
+          </tr>)}</tbody>
+        </table>
+      </section>;
+    })}
+  </>;
+}
+
+function Adopters({ page }) {
+  return <>
+    <p>This page provides a list of Jenkins adopters.</p>
+    <div className="grid-container">
+      {page.companies.map((company) => <article key={company.name} className="card">
+        <h2>{company.name}</h2>
+        <a href={company.url}><img src={company.image} alt={company.name} height="128" loading="lazy" /></a>
+        {company.detailsUrl && <p><a href={company.detailsUrl}>{company.detailsLinkText ?? 'Details'}</a></p>}
+      </article>)}
+    </div>
+    <h2>More adopters</h2>
+    <p><a href={stackshare}>Jenkins on StackShare</a> lists thousands of Jenkins adopters.</p>
+    <a href={stackshare}><img src="/images/adopters/stackshare.png" alt="Adopters on StackShare" loading="lazy" /></a>
+    <h2>References</h2>
+    <ul>
+      <li><a href={stackshare}>Jenkins on StackShare</a></li>
+      <li><a href="https://stories.jenkins.io/">Jenkins stories – more case studies</a></li>
+      <li><a href="/project/adopters/contributing/#add-your-org">Add your company to the listing</a></li>
+    </ul>
+  </>;
+}
+
+function Board({ page, hrefFor }) {
+  const card = (person) => <article key={`${person.name}-${person.start}-${person.role}`}>
+    <h3>{person.role && `${person.role}: `}<People people={[person]} hrefFor={hrefFor} /></h3>
+    <Html html={person.html} />
+    {person.start && <p><strong>Term:</strong> {person.start} – {person.end}</p>}
+  </article>;
+  return <>
+    {page.past ? <>
+      <h2>Founder</h2>
+      <p>Kohsuke Kawaguchi created Jenkins and served on the Jenkins Governance Board from its inception until 2024.</p>
+      {card(page.founder)}
+    </> : <p>The Jenkins <a href="/project/governance/#governance-board">governance document</a> establishes a five-member board. Contact the board confidentially at <a href="mailto:jenkinsci-board@googlegroups.com">jenkinsci-board@googlegroups.com</a>.</p>}
+    <h2>{page.past ? 'Past board members' : 'Current board members'}</h2>
+    {page.members.map(card)}
+    <h2>{page.past ? 'Past officers' : 'Officers'}</h2>
+    {!page.past && <p>The Governance Board empowers officers under the <a href="/project/team-leads/">Team Leads</a> structure.</p>}
+    {page.officers.map(card)}
+    {!page.past && <>
+      <h2>References</h2>
+      <ul>
+        <li><a href="/project/team-leads/">Officers</a></li>
+        <li><a href="/project/board-election-process/">Board election process</a></li>
+        <li><a href="/project/past-board/">Past board members and officers</a></li>
+      </ul>
+    </>}
+  </>;
+}
+
+function Roadmap({ page, hrefFor }) {
+  // In a static preview, :has() keeps filter state in the form without hydration.
+  const labels = page.labels.filter(({ name }) => /^[\w-]+$/.test(name));
+  const selectors = labels.map(({ name }) => `#project-roadmap:has(#roadmap-${name}:checked) [data-labels~="${name}"]`);
+  const css = `#project-roadmap:has(input:checked) [data-labels] { display: none }
+    ${selectors.join(',\n')} { display: list-item }`;
+  return <div id="project-roadmap">
+    {labels.length > 0 && <style>{css}</style>}
+    <p>The public Jenkins roadmap tracks initiatives across features, infrastructure, documentation and community. Delivery dates are not commitments. See <a href={jep14}>JEP-14</a> and learn how to <a href={hrefFor('/participate/')}>contribute to Jenkins</a>.</p>
+    <fieldset>
+      <legend>Filter initiatives by label</legend>
+      {labels.map(({ name, displayName }) => <label key={name} style={{ display: 'inline-block', marginRight: '1rem' }}>
+        <input type="checkbox" id={`roadmap-${name}`} /> {displayName}
+      </label>)}
+    </fieldset>
+    <table>
+      <thead><tr>{page.statuses.map(({ id, displayName }) => <th scope="col" key={id}>{displayName}</th>)}</tr></thead>
+      {page.categories.map((category) => <tbody key={category.name}>
+        <tr><th scope="rowgroup" colSpan={page.statuses.length}>{category.name}</th></tr>
+        <tr>{page.statuses.map(({ id, description }) => <td key={id}>
+          <ul>{category.initiatives.filter(({ status }) => status === id).map((initiative) => {
+            const link = initiative.link ?? category.link;
+            return <li key={initiative.name} data-labels={(initiative.labels ?? []).join(' ')} title={initiative.description ?? description}>
+              {link ? <a href={hrefFor(link)}>{initiative.name}</a> : initiative.name}
+            </li>;
+          })}</ul>
+        </td>)}</tr>
+      </tbody>)}
+    </table>
+    <h2>References</h2>
+    <ul>
+      <li><a href={jep14}>Roadmap process documentation (JEP-14)</a></li>
+      <li><a href={`${jep14}#submitting-roadmap-suggestions`}>Suggest a new roadmap item</a></li>
+      <li><a href="https://github.com/jenkins-infra/jenkins.io/blob/master/content/_data/roadmap/roadmap.yml">Open data (roadmap.yml)</a></li>
+      <li><a href="https://github.com/jenkins-infra/jenkins.io/blob/master/content/_data/roadmap/archive.yml">Archive (completed and withdrawn roadmap items)</a></li>
+    </ul>
+  </div>;
+}
+
+function Suggest({ page }) {
+  const fields = [
+    ['Name', 'Your name', 'text', 'Mr. Jenkins'],
+    ['Reply-To', 'Your email', 'email', 'jenkins@example.com'],
+    ['Location', 'Location', 'text', 'Berlin, Germany'],
+    ['Suggested Topic', 'Topic suggestion', 'text', 'Using Jenkins with This Cool Tech'],
+  ];
+  return <>
+    <p>Jenkins Area Meetups around the world are interested in hearing your Jenkins story. Submit the form to let their organizers know you are interested.</p>
+    <form action={page.action} method="post">
+      {fields.map(([name, label, type, placeholder], index) => <p key={name}>
+        <label htmlFor={`jam-field-${index}`}>{label}</label><br />
+        <input id={`jam-field-${index}`} name={name} type={type} placeholder={placeholder} required />
+      </p>)}
+      <p><label htmlFor="jam-abstract">Abstract &amp; Bio</label><br /><textarea id="jam-abstract" name="Abstract" cols="40" rows="6" /></p>
+      <button type="submit">Suggest topic</button>
+    </form>
+  </>;
+}
+
+function GsocDetail({ page, hrefFor }) {
+  const { metadata, team, links } = page;
+  const idea = metadata.layout === 'gsocprojectidea';
+  const draft = links.find(({ label }) => label === 'draft')?.href;
+  const skills = [metadata.skills].flat().filter(Boolean);
+  return <>
+    {metadata.goal && <p><strong>{idea ? 'Project goal:' : 'Goal:'}</strong> {metadata.goal}</p>}
+    {metadata.status && <p><strong>Status:</strong> {metadata.status}</p>}
+    {skills.length > 0 && <p><strong>Skills to study/improve:</strong> {skills.join(', ')}</p>}
+    {idea && metadata.status === 'draft' && <p>This idea is still under discussion. You can apply, but the scope and implementation may change.</p>}
+    {!idea && <><h2>Team</h2><ul>
+      {team.contributor && <li>{metadata.layout === 'gsocproject' ? 'Student' : 'Contributor'}: <People people={[team.contributor]} hrefFor={hrefFor} /></li>}
+      <li>Mentors: <People people={team.mentors} hrefFor={hrefFor} /></li>
+      {team.advisors.length > 0 && <li>Advisors: <People people={team.advisors} hrefFor={hrefFor} /></li>}
+    </ul></>}
+    <h2>Details</h2>
+    {metadata.showGoogleDoc && draft && <p>The details are available in the <a href={draft}>project draft</a>.</p>}
+    <Html html={page.html} />
+    {idea && <><h2>Potential mentors</h2><p><People people={team.mentors} hrefFor={hrefFor} /></p></>}
+    <h2>Project links</h2>
+    <ul>
+      {links.map(({ label, href }) => <li key={label}><a href={href}>{{
+        idea: 'Original project idea', draft: 'Project draft', emailThread: 'Discussion', github: 'GitHub', googlegroup: 'Mailing list',
+      }[label] ?? label}</a></li>)}
+      <li><a href={gsoc}>Jenkins GSoC page</a></li>
+      {idea && <li><a href={`${gsoc}${metadata.year}/project-ideas/`}>Other {metadata.year} project ideas</a></li>}
+    </ul>
+  </>;
+}
+
+const components = {
+  'project-ideas': Ideas,
+  'project-adopters': Adopters,
+  'project-board': Board,
+  'project-roadmap': Roadmap,
+  'project-jam-suggest': Suggest,
+  'project-gsoc-detail': GsocDetail,
+};
+
+export function ProjectContent({ page, hrefFor = (href) => href }) {
+  const Component = components[page.kind];
+  return <div className="doc-body">
+    {Component ? <Component page={page} hrefFor={hrefFor} /> : <Html html={page.html} />}
+  </div>;
+}
