@@ -2,15 +2,17 @@
 FROM node:24.23.0 AS builder
 ENV USE_LOCAL_NODE=true
 WORKDIR /usr/src/jenkinsio
-COPY Makefile package.json package-lock.json ./
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --include=dev --include=optional
+COPY Makefile ./
 COPY scripts scripts
-RUN npm ci --include=dev --include=optional && mkdir -p build && touch build/node
-RUN make fetch
+RUN mkdir -p build && touch build/node && make fetch
 COPY content content
 COPY antora antora
 COPY website website
 RUN --mount=from=lts-snapshots,target=/run/lts-snapshots \
-    make site-stage STAGING_INDEXABLE=1 LTS_SNAPSHOTS=/run/lts-snapshots \
+    make -j2 site-stage STAGING_INDEXABLE=1 LTS_SNAPSHOTS=/run/lts-snapshots \
     && node scripts/check-site-output.mjs build/staging/site 1 \
     && rm build/staging/site/.jenkins-site-output.json
 

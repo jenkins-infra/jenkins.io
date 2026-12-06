@@ -11,6 +11,33 @@ import { assembleSite } from './assemble-site.mjs';
 test('serves both renderers with legacy fallback', { timeout: 10_000 }, (t) => verifyPreview(t, false));
 test('serves both renderers without legacy fallback', { timeout: 10_000 }, (t) => verifyPreview(t, true));
 
+test('interrupting preview startup stops the child build and never starts listening', { timeout: 10_000 }, async (t) => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'jenkins-preview-interrupt-'));
+  t.after(() => rm(root, { recursive: true }));
+  for (const directory of ['content', 'website', 'antora', 'scripts', 'bin']) {
+    await mkdir(join(root, directory));
+  }
+  await writeFile(join(root, 'bin/make'), '#!/bin/sh\necho "build started"\nexec sleep 30\n', { mode: 0o755 });
+  const child = spawn(process.execPath, [
+    new URL('./serve-site.mjs', import.meta.url).pathname,
+    '--watch', 'build/site', 'build',
+  ], {
+    cwd: root,
+    env: { ...process.env, PORT: '0', PATH: `${join(root, 'bin')}:${process.env.PATH}` },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
+  const lines = createInterface(child.stdout);
+  const exited = once(child, 'close');
+  const [started] = await Promise.race([
+    once(lines, 'line'),
+    exited.then(([code]) => { throw new Error(`Preview exited before building: ${code}`); }),
+  ]);
+  assert.equal(started, 'build started');
+  child.kill('SIGINT');
+  assert.deepEqual(await exited, [130, null]);
+});
+
 async function verifyPreview(t, standalone) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'jenkins-preview-test-'));
   t.after(() => rm(root, { recursive: true }));

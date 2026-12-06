@@ -21,6 +21,8 @@ import { loadCommunity } from './community.mjs';
 import { loadCompatibilityPages } from './compatibility-pages.mjs';
 import { blogTagAliases } from '../scripts/blog-tag-aliases.mjs';
 import { projectSidebar } from './project-sidebar.mjs';
+import { assembleSite } from '../scripts/assemble-site.mjs';
+import { buildTimer } from '../scripts/build-timing.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(root, '..');
@@ -49,6 +51,7 @@ const { values } = parseArgs({
     'release-history': { type: 'string' },
     'lts-routes': { type: 'string' },
     indexable: { type: 'boolean' },
+    'preview-site': { type: 'string' },
     help: { type: 'boolean' },
   },
 });
@@ -99,132 +102,138 @@ async function checkPath(path, isFile = false) {
   }
 }
 
-await checkPath(output);
-const priorFiles = new Set();
-if (await statIfPresent(output) && (await readdir(output)).length) {
-  const marker = join(output, scopeFile);
-  await checkPath(marker, true);
-  const old = await statIfPresent(marker) && JSON.parse(await readFile(marker, 'utf8'));
-  if (old?.renderer !== 'react' || !Array.isArray(old.routes)) {
-    throw new Error(`Refusing to write into a non-preview directory: ${output}`);
-  }
-  for (const { route } of old.routes) {
-    priorFiles.add(pageFile(route));
-  }
-  for (const path of old.assets ?? []) {
-    checkAsset(path);
-    priorFiles.add(path);
-  }
+async function startRenderer() {
+  return createServer({
+    root,
+    configFile: false,
+    publicDir: false,
+    appType: 'custom',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true, watch: null, ws: false },
+  });
 }
 
-const { pages, nav, assets } = await loadPages(contentDir, legacyOrigin);
-const authored = await loadAuthoredPages(contentDir, legacyOrigin, assets);
-pages.push(...authored.pages);
-nav.developer = authored.developer;
-const blog = await loadBlog(contentDir, legacyOrigin, assets, authored.pages);
-pages.push(...blog.pages);
-pages.push(...await loadCommunity(contentDir, authored.pages, blog));
-pages.push(...await loadCompatibilityPages(contentDir, authored.pages, legacyOrigin, assets));
-pages.push(await loadHome(contentDir, assets, blog.pages));
-const [projects, releases, security, references] = await Promise.all([
-  loadProjects(contentDir, legacyOrigin, assets),
-  loadReleases(contentDir, legacyOrigin, assets, {
-    checksumFor: (version) => loadWarChecksum(version, { cacheDir: join(buildDir, 'war-checksums') }),
-  }),
-  loadSecurity(contentDir, legacyOrigin, assets),
-  loadReferences(contentDir, legacyOrigin, assets),
-]);
-const sections = [projects, releases, security, references];
-nav.javadocVersions = [...new Map(releases.ltsEntries.slice(0, 9).reverse()
-  .map(({ version }) => [version.split('.').slice(0, 2).join('.'), version])).values()].reverse();
-for (const section of sections) pages.push(...section.pages);
-const [guides, legacyRedirects] = await Promise.all([
-  loadUpgradeGuide(contentDir, legacyOrigin, assets, releases.stableVersion),
-  loadLegacyRedirects(contentDir),
-]);
-pages.push(...guides, ...legacyRedirects);
-for (const page of pages) {
-  const sidebar = projectSidebar(page, blog.posts);
-  if (sidebar) page.projectSidebar = sidebar;
-}
-const publicFiles = await loadPublicFiles(contentDir, pages, {
-  releaseHistory: values['release-history'], ltsRoutes: values['lts-routes'],
-});
-const stylePath = '_react-preview/docs.css';
-const bundle = await build({
-  root,
-  configFile: false,
-  publicDir: false,
-  build: {
-    write: false,
-    rollupOptions: {
-      input: join(root, 'docs.css'),
-      output: { assetFileNames: '_react-preview/[name][extname]' },
+async function buildWebsite(render) {
+  const timing = buildTimer('React');
+  await checkPath(output);
+  const priorFiles = new Set();
+  if (await statIfPresent(output) && (await readdir(output)).length) {
+    const marker = join(output, scopeFile);
+    await checkPath(marker, true);
+    const old = await statIfPresent(marker) && JSON.parse(await readFile(marker, 'utf8'));
+    if (old?.renderer !== 'react' || !Array.isArray(old.routes)) {
+      throw new Error(`Refusing to write into a non-preview directory: ${output}`);
+    }
+    for (const { route } of old.routes) {
+      priorFiles.add(pageFile(route));
+    }
+    for (const path of old.assets ?? []) {
+      checkAsset(path);
+      priorFiles.add(path);
+    }
+  }
+
+  const { pages, nav, assets } = await loadPages(contentDir, legacyOrigin);
+  const authored = await loadAuthoredPages(contentDir, legacyOrigin, assets);
+  pages.push(...authored.pages);
+  nav.developer = authored.developer;
+  const blog = await loadBlog(contentDir, legacyOrigin, assets, authored.pages);
+  pages.push(...blog.pages);
+  pages.push(...await loadCommunity(contentDir, authored.pages, blog));
+  pages.push(...await loadCompatibilityPages(contentDir, authored.pages, legacyOrigin, assets));
+  pages.push(await loadHome(contentDir, assets, blog.pages));
+  const [projects, releases, security, references] = await Promise.all([
+    loadProjects(contentDir, legacyOrigin, assets),
+    loadReleases(contentDir, legacyOrigin, assets, {
+      checksumFor: (version) => loadWarChecksum(version, { cacheDir: join(buildDir, 'war-checksums') }),
+    }),
+    loadSecurity(contentDir, legacyOrigin, assets),
+    loadReferences(contentDir, legacyOrigin, assets),
+  ]);
+  const sections = [projects, releases, security, references];
+  nav.javadocVersions = [...new Map(releases.ltsEntries.slice(0, 9).reverse()
+    .map(({ version }) => [version.split('.').slice(0, 2).join('.'), version])).values()].reverse();
+  for (const section of sections) pages.push(...section.pages);
+  const [guides, legacyRedirects] = await Promise.all([
+    loadUpgradeGuide(contentDir, legacyOrigin, assets, releases.stableVersion),
+    loadLegacyRedirects(contentDir),
+  ]);
+  pages.push(...guides, ...legacyRedirects);
+  for (const page of pages) {
+    const sidebar = projectSidebar(page, blog.posts);
+    if (sidebar) page.projectSidebar = sidebar;
+  }
+  const publicFiles = await loadPublicFiles(contentDir, pages, {
+    releaseHistory: values['release-history'], ltsRoutes: values['lts-routes'],
+  });
+  timing('load content');
+  const stylePath = '_react-preview/docs.css';
+  const bundle = await build({
+    root,
+    configFile: false,
+    publicDir: false,
+    build: {
+      write: false,
+      rollupOptions: {
+        input: join(root, 'docs.css'),
+        output: { assetFileNames: '_react-preview/[name][extname]' },
+      },
     },
-  },
-  logLevel: 'warn',
-});
-const styles = bundle.output.find((item) => item.type === 'asset' && item.fileName === stylePath);
-if (!styles) throw new Error('Vite did not emit the preview stylesheet.');
-const files = new Map();
-function addFile(path, data) {
-  if (files.has(path)) throw new Error(`Duplicate React output: ${path}`);
-  files.set(path, data);
-}
-const releaseActions = await readFile(join(root, 'release-actions.mjs'));
-const siteShell = await readFile(join(repo, 'scripts/site-shell.mjs'));
-const legacyStyles = compile(join(contentDir, 'stylesheets/styles.scss'), { silenceDeprecations: ['import'] });
-const iconFiles = await Promise.all(asciidocIconAssets.map(async (path) =>
-  [`_react-preview/${path}`, await readFile(join(contentDir, path))]));
-await collectStaticAssets(contentDir, assets);
-const vendorAssets = await loadVendorAssets(join(repo, 'node_modules'));
-for (const [path, data] of [[stylePath, styles.source], ['_react-preview/release-actions.mjs', releaseActions],
-  ['_react-preview/site-shell.mjs', siteShell],
-  ['_react-preview/legacy-redirect-client.mjs', await readFile(join(root, 'legacy-redirect-client.mjs'))],
-  ['_react-preview/reference-filter.mjs', await readFile(join(root, 'reference-filter.mjs'))],
-  ['_react-preview/code-copy.mjs', await readFile(join(repo, 'scripts/code-copy.mjs'))],
-  ['_react-preview/code-copy.css', await readFile(join(repo, 'scripts/code-copy.css'))],
-  ['_react-preview/styles.css', legacyStyles.css],
-  ['stylesheets/styles.css', legacyStyles.css],
-  ['_react-preview/home-carousel.mjs', await readFile(join(root, 'home-carousel.mjs'))],
-  ['_react-preview/blog-controls.mjs', await readFile(join(root, 'blog-controls.mjs'))],
-  ['_react-preview/community-controls.mjs', await readFile(join(root, 'community-controls.mjs'))],
-  ['_react-preview/issue-chooser.mjs', await readFile(join(root, 'issue-chooser.mjs'))],
-  ...iconFiles, ...vendorAssets, ...blog.files, ...publicFiles, ...sections.flatMap(({ files }) => [...files])]) {
-  checkAsset(path);
-  addFile(path, data);
-}
-const assetPaths = new Set(files.keys());
-for (const path of assets) {
-  checkAsset(path);
-  if (!assetPaths.has(path)) addFile(path, await readFile(join(contentDir, path)));
-  assetPaths.add(path);
-}
+    logLevel: 'warn',
+  });
+  const styles = bundle.output.find((item) => item.type === 'asset' && item.fileName === stylePath);
+  if (!styles) throw new Error('Vite did not emit the preview stylesheet.');
+  const files = new Map();
+  function addFile(path, data) {
+    if (files.has(path)) throw new Error(`Duplicate React output: ${path}`);
+    files.set(path, data);
+  }
+  const releaseActions = await readFile(join(root, 'release-actions.mjs'));
+  const siteShell = await readFile(join(repo, 'scripts/site-shell.mjs'));
+  const legacyStyles = compile(join(contentDir, 'stylesheets/styles.scss'), { silenceDeprecations: ['import'] });
+  const iconFiles = await Promise.all(asciidocIconAssets.map(async (path) =>
+    [`_react-preview/${path}`, await readFile(join(contentDir, path))]));
+  await collectStaticAssets(contentDir, assets);
+  const vendorAssets = await loadVendorAssets(join(repo, 'node_modules'));
+  timing('bundle styles and collect assets');
+  for (const [path, data] of [[stylePath, styles.source], ['_react-preview/release-actions.mjs', releaseActions],
+    ['_react-preview/site-shell.mjs', siteShell],
+    ['_react-preview/legacy-redirect-client.mjs', await readFile(join(root, 'legacy-redirect-client.mjs'))],
+    ['_react-preview/reference-filter.mjs', await readFile(join(root, 'reference-filter.mjs'))],
+    ['_react-preview/code-copy.mjs', await readFile(join(repo, 'scripts/code-copy.mjs'))],
+    ['_react-preview/code-copy.css', await readFile(join(repo, 'scripts/code-copy.css'))],
+    ['_react-preview/styles.css', legacyStyles.css],
+    ['stylesheets/styles.css', legacyStyles.css],
+    ['_react-preview/home-carousel.mjs', await readFile(join(root, 'home-carousel.mjs'))],
+    ['_react-preview/blog-controls.mjs', await readFile(join(root, 'blog-controls.mjs'))],
+    ['_react-preview/community-controls.mjs', await readFile(join(root, 'community-controls.mjs'))],
+    ['_react-preview/issue-chooser.mjs', await readFile(join(root, 'issue-chooser.mjs'))],
+    ...iconFiles, ...vendorAssets, ...blog.files, ...publicFiles, ...sections.flatMap(({ files }) => [...files])]) {
+    checkAsset(path);
+    addFile(path, data);
+  }
+  const assetPaths = new Set(files.keys());
+  for (const path of assets) {
+    checkAsset(path);
+    if (!assetPaths.has(path)) addFile(path, await readFile(join(contentDir, path)));
+    assetPaths.add(path);
+  }
 
-const published = new Set(pages.map(({ route }) => route));
-for (const [from, to] of blogTagAliases) {
-  if (published.has(from) || !published.has(to)) throw new Error(`Invalid legacy tag redirect: ${from} → ${to}`);
-}
-function hrefFor(href, route) {
-  if (/^(?:#|\?|\/\/|[a-z][a-z\d+.-]*:)/i.test(href)) return href;
-  const { pathname, search, hash } = new URL(href, productionOrigin + route);
-  const directory = pathname.replace(/\/index\.html$/, '/').replace(/\/?$/, '/');
-  if (published.has(pathname)) return pathname + search + hash;
-  if (published.has(directory)) return directory + search + hash;
-  if (assetPaths.has(decodeURIComponent(pathname.slice(1)))) return pathname + search + hash;
-  return linkTo(href, route, legacyOrigin);
-}
+  const published = new Set(pages.map(({ route }) => route));
+  for (const [from, to] of blogTagAliases) {
+    if (published.has(from) || !published.has(to)) throw new Error(`Invalid legacy tag redirect: ${from} → ${to}`);
+  }
+  function hrefFor(href, route) {
+    if (/^(?:#|\?|\/\/|[a-z][a-z\d+.-]*:)/i.test(href)) return href;
+    const { pathname, search, hash } = new URL(href, productionOrigin + route);
+    const directory = pathname.replace(/\/index\.html$/, '/').replace(/\/?$/, '/');
+    if (published.has(pathname)) return pathname + search + hash;
+    if (published.has(directory)) return directory + search + hash;
+    if (assetPaths.has(decodeURIComponent(pathname.slice(1)))) return pathname + search + hash;
+    return linkTo(href, route, legacyOrigin);
+  }
 
-const vite = await createServer({
-  root,
-  configFile: false,
-  publicDir: false,
-  appType: 'custom',
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, watch: null, ws: false },
-});
-try {
-  const { renderPage } = await vite.ssrLoadModule('/layout.jsx');
+  const { renderPage } = await render();
   for (const page of pages) {
     const path = pageFile(page.route);
     addFile(path, renderPage({
@@ -233,51 +242,85 @@ try {
       canonical: productionOrigin + page.route,
     }));
   }
-} finally {
-  await vite.close();
-}
-files.set(scopeFile, `${JSON.stringify({
-  renderer: 'react',
-  routes: pages.map(({ route, source, redirect }) => ({
-    route, ...(source && { source: `content/${source}` }), ...(redirect && { redirect }),
-  })),
-  assets: [...assetPaths].sort(),
-}, null, 2)}\n`);
+  timing('render HTML');
+  files.set(scopeFile, `${JSON.stringify({
+    renderer: 'react',
+    routes: pages.map(({ route, source, redirect }) => ({
+      route, ...(source && { source: `content/${source}` }), ...(redirect && { redirect }),
+    })),
+    assets: [...assetPaths].sort(),
+  }, null, 2)}\n`);
 
-const stale = [];
-async function checkOwnership(directory) {
-  if (!(await statIfPresent(directory))) return;
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    const key = relative(output, path);
-    if (entry.isDirectory()) await checkOwnership(path);
-    else if (!files.has(key)) {
-      if (!priorFiles.has(key)) throw new Error(`Unexpected file in preview: ${path}. Use an empty output directory.`);
-      await checkPath(path, true);
-      stale.push(path);
+  const stale = [];
+  async function checkOwnership(directory) {
+    if (!(await statIfPresent(directory))) return;
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      const key = relative(output, path);
+      if (entry.isDirectory()) await checkOwnership(path);
+      else if (!files.has(key)) {
+        if (!priorFiles.has(key)) throw new Error(`Unexpected file in preview: ${path}. Use an empty output directory.`);
+        await checkPath(path, true);
+        stale.push(path);
+      }
     }
   }
+
+  await checkOwnership(output);
+  for (const path of files.keys()) await checkPath(join(output, path), true);
+  // Remove stale paths before writes in case an archive's spelling changed on a case-insensitive filesystem.
+  for (const path of stale) await unlink(path);
+  for (const path of stale) {
+    for (let directory = dirname(path); directory !== output; directory = dirname(directory)) {
+      try {
+        await rmdir(directory);
+      } catch (error) {
+        if (error.code === 'ENOTEMPTY') break;
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+  }
+  for (const [path, data] of files) {
+    if (path === scopeFile) continue;
+    const destination = join(output, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await writeFile(destination, data);
+  }
+  await writeFile(join(output, scopeFile), files.get(scopeFile));
+  timing('write output');
+  console.log(`React preview: ${pages.length} pages (${blog.pages.length} blog routes) → ${relative(repo, output)}`);
 }
 
-await checkOwnership(output);
-for (const path of files.keys()) await checkPath(join(output, path), true);
-// Remove stale paths before writes in case an archive's spelling changed on a case-insensitive filesystem.
-for (const path of stale) await unlink(path);
-for (const path of stale) {
-  for (let directory = dirname(path); directory !== output; directory = dirname(directory)) {
+let vite;
+async function generate({ reloadRenderer = false } = {}) {
+  if (reloadRenderer && vite) {
+    await vite.close();
+    vite = undefined;
+  }
+  await buildWebsite(async () => {
+    vite ??= await startRenderer();
+    return vite.ssrLoadModule('/layout.jsx');
+  });
+}
+
+if (values['preview-site'] && process.send) {
+  process.on('message', async (change) => {
     try {
-      await rmdir(directory);
+      await generate(change);
+      const timing = buildTimer('Assembly');
+      await assembleSite(dirname(output), values['preview-site']);
+      timing('publish preview');
+      process.send({ ok: true });
     } catch (error) {
-      if (error.code === 'ENOTEMPTY') break;
-      if (error.code !== 'ENOENT') throw error;
+      console.error(error);
+      process.send({ ok: false });
     }
+  });
+  process.on('disconnect', async () => { await vite?.close(); });
+} else {
+  try {
+    await generate();
+  } finally {
+    await vite?.close();
   }
 }
-for (const [path, data] of files) {
-  if (path === scopeFile) continue;
-  const destination = join(output, path);
-  await mkdir(dirname(destination), { recursive: true });
-  await writeFile(destination, data);
-}
-await writeFile(join(output, scopeFile), files.get(scopeFile));
-console.log(`React preview: ${pages.length} pages (${blog.pages.length} blog routes) → ${relative(repo, output)}`);

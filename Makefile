@@ -17,11 +17,10 @@ FONTS_DIR ?= $(BUILD_DIR)/vendor-assets/css/fonts
 all: fetch-reset
 	$(MAKE) archive
 ## Download external dependencies and resources necessary to build the site.
-prepare: scripts-permission fetch depends assets
+prepare: scripts-permission fetch depends
 
 ## Runs a live-reloading development server on 127.0.0.1 at port 4242.
 run: prepare
-	$(MAKE) real_generate INDEXABLE=0 SITE_WORK_DIR="$(BUILD_DIR)/development" OUTPUT_DIR="$(BUILD_DIR)/development-site"
 	PORT="$(PREVIEW_PORT)" LISTEN=true ./scripts/node node scripts/serve-site.mjs --watch "$(BUILD_DIR)/development-site" "$(BUILD_DIR)"
 
 ## Explicitly generate static website files.
@@ -38,9 +37,15 @@ site-baseline: $(BUILD_DIR)/node
 	./scripts/node node scripts/site-inventory.mjs "$(BASELINE_DIR)" > "$(STAGING_DIR)/baseline.json"
 
 ## Build isolated Antora and React artifacts without changing the published site.
-site-build: $(BUILD_DIR)/node $(BUILD_DIR)/release-history.json
+site-build: site-nginx site-react
+
+site-antora: $(BUILD_DIR)/node
 	./scripts/node node antora/build.mjs --build-dir "$(BUILD_DIR)" --output-dir "$(STAGING_DIR)/antora" $(if $(filter 1,$(STAGING_INDEXABLE)),--indexable) $(if $(LTS_SNAPSHOTS),--snapshots "$(LTS_SNAPSHOTS)")
+
+site-nginx: site-antora
 	./scripts/node node scripts/generate-lts-nginx.mjs "$(STAGING_DIR)/antora/doc/lts/routes.json" "$(STAGING_DIR)/nginx"
+
+site-react: site-antora $(BUILD_DIR)/release-history.json
 	./scripts/node node website/build.mjs --build-dir "$(BUILD_DIR)" --output-dir "$(STAGING_DIR)/react" --legacy-origin local \
 		--release-history "$(BUILD_DIR)/release-history.json" --lts-routes "$(STAGING_DIR)/antora/doc/lts/routes.json" \
 		$(if $(filter 1,$(STAGING_INDEXABLE)),--indexable)
@@ -98,9 +103,7 @@ $(BUILD_DIR)/scripts-permission: ./scripts/node | $(BUILD_DIR)
 
 ## Build the Antora/React nginx image from the current checkout and pinned LTS sources.
 docker_build: $(BUILD_DIR)/node
-	@set -e; snapshots=$$(mktemp -d "$(BUILD_DIR)/lts-snapshots.XXXXXXXX"); \
-		trap 'find "$$snapshots" -maxdepth 1 -type f -delete; rmdir "$$snapshots"' EXIT; \
-		./scripts/node node antora/build.mjs --export-snapshots "$$snapshots"; \
+	@set -e; snapshots=$$(./scripts/node node antora/build.mjs --cache-snapshots "$(BUILD_DIR)/lts-snapshots"); \
 		docker buildx build --load --build-context "lts-snapshots=$$snapshots" -t "$(DOCKER_ORG)/jenkinsio" .
 
 docker_run:
@@ -191,4 +194,4 @@ help:
 
 .PHONY: all archive assets stage-assets check check-broken-links clean depends \
 		docker_build docker_run docker_push fetch fetch-reset generate prepare real_generate run update help \
-		site-baseline site-build site-preview site-stage site-check site-audit release-candidate node-deps-check
+		site-baseline site-build site-antora site-nginx site-react site-preview site-stage site-check site-audit release-candidate node-deps-check

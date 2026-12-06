@@ -28,8 +28,9 @@ async function readSite() {
     redirects: new Map(redirects.redirects.map(({ from, to }) => [from, to])),
   };
 }
-let site = await readSite();
+let site;
 const live = watching ? watchSite(buildDir, directory, async () => { site = await readSite(); }) : undefined;
+if (!live) site = await readSite();
 
 const sites = standalone ? [directory] : [antora, react, mode];
 const handlers = sites.map((site) => sirv(site, { dev: true, extensions: ['html'] }));
@@ -108,12 +109,23 @@ const server = createServer((request, response) => {
 });
 
 const host = process.env.LISTEN === 'container' ? '0.0.0.0' : '127.0.0.1';
+let stopping = false;
 if (live) {
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
+    stopping = true;
+    process.exitCode = signal === 'SIGINT' ? 130 : 143;
     live.close();
-    server.close();
+    if (server.listening) server.close();
+  });
+  try {
+    await live.start();
+  } catch (error) {
+    live.close();
+    if (!stopping) throw error;
+  }
+}
+if (!stopping) {
+  server.listen(Number(process.env.PORT ?? 4242), host, () => {
+    console.log(`Site preview: http://localhost:${server.address().port}`);
   });
 }
-server.listen(Number(process.env.PORT ?? 4242), host, () => {
-  console.log(`Site preview: http://localhost:${server.address().port}`);
-});

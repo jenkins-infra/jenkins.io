@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { buildTimer } from './build-timing.mjs';
 
 const siteOutputMarker = '.jenkins-site-output.json';
 const outputMarkers = [siteOutputMarker, '.jenkins-migration-output.json'];
@@ -98,11 +99,18 @@ export async function assembleSite(directory, destination) {
   try {
     await mkdir(next);
     const paths = [];
+    const copies = [];
     for (const { source, path, directory } of inputs.values()) {
       const target = join(next, path);
       if (directory) await mkdir(target);
-      else await copyFile(join(source, path), target, constants.COPYFILE_EXCL);
+      else copies.push([join(source, path), target]);
       paths.push(directory ? `${path}/` : path);
+    }
+    for (let index = 0; index < copies.length; index += 16) {
+      const results = await Promise.allSettled(copies.slice(index, index + 16).map(([source, target]) =>
+        copyFile(source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)));
+      const failure = results.find(({ status }) => status === 'rejected');
+      if (failure) throw failure.reason;
     }
     await writeFile(join(next, siteOutputMarker), `${JSON.stringify({ schema: 1, paths: paths.sort() })}\n`);
     const existing = await checkOwned(output);
@@ -127,8 +135,10 @@ export async function assembleSite(directory, destination) {
 }
 
 if (import.meta.main) {
+  const timing = buildTimer('Assembly');
   const [directory, destination] = process.argv.slice(2);
   if (!directory) throw new Error('Usage: node scripts/assemble-site.mjs RENDERER_DIR [OUTPUT_DIR]');
   const { output, files } = await assembleSite(directory, destination);
+  timing('publish site');
   console.log(`Assembled ${files} static files in ${output}`);
 }
