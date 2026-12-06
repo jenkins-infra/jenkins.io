@@ -99,38 +99,38 @@ function Board({ page, hrefFor }) {
 }
 
 function Roadmap({ page, hrefFor }) {
-  // In a static preview, :has() keeps filter state in the form without hydration.
-  const labels = page.labels.filter(({ name }) => /^[\w-]+$/.test(name));
-  const selectors = labels.map(({ name }) => `#project-roadmap:has(#roadmap-${name}:checked) [data-labels~="${name}"]`);
-  const css = `#project-roadmap:has(input:checked) [data-labels] { display: none }
-    ${selectors.join(',\n')} { display: list-item }`;
   return <div id="project-roadmap">
-    {labels.length > 0 && <style>{css}</style>}
-    <p>The public Jenkins roadmap tracks initiatives across features, infrastructure, documentation and community. Delivery dates are not commitments. See <a href={jep14}>JEP-14</a> and learn how to <a href={hrefFor('/participate/')}>contribute to Jenkins</a>.</p>
-    <fieldset>
-      <legend>Filter initiatives by label</legend>
-      {labels.map(({ name, displayName }) => <label key={name} style={{ display: 'inline-block', marginRight: '1rem' }}>
-        <input type="checkbox" id={`roadmap-${name}`} /> {displayName}
-      </label>)}
-    </fieldset>
-    <table>
+    <p>Jenkins project offers a public community-driven roadmap.
+      {' '}It aggregates key initiatives in all areas: features, infrastructure, documentation, community, etc.
+      {' '}See <a href={jep14}>JEP-14</a> for more information about the public roadmap process.
+      {' '}We do NOT commit on delivery dates, all initiatives depend on contributions.
+      {' '}Anyone is welcome to participate and help us to deliver the initiatives below!
+      {' '}<a href={hrefFor('/participate/')}>Contributing to Jenkins</a>
+    </p>
+    <p className="roadmap-filters" role="group" aria-label="Filters" hidden>Filters:
+      {page.labels.map(({ name, displayName }) => <React.Fragment key={name}>{' '}
+        <label><input type="checkbox" className="initiative-selector" id={`initiative-label-${name}`} /> {displayName}</label>
+      </React.Fragment>)}
+    </p>
+    <table className="roadmap-table">
       <thead><tr>{page.statuses.map(({ id, displayName }) => <th scope="col" key={id}>{displayName}</th>)}</tr></thead>
-      {page.categories.map((category) => <tbody key={category.name}>
-        <tr><th scope="rowgroup" colSpan={page.statuses.length}>{category.name}</th></tr>
-        <tr>{page.statuses.map(({ id, description }) => <td key={id}>
-          <ul>{category.initiatives.filter(({ status }) => status === id).map((initiative) => {
+      <tbody>{page.categories.map((category) => <React.Fragment key={category.name}>
+        <tr className="status-category"><td className="cat-name" colSpan={page.statuses.length}><span>{category.name}</span></td></tr>
+        <tr className="category-initiatives">{page.statuses.map(({ id, displayName, description }) => <td className={`status ${id}`} data-header={displayName} key={id}>
+          {category.initiatives.filter(({ status }) => status === id).map((initiative) => {
             const link = initiative.link ?? category.link;
-            return <li key={initiative.name} data-labels={(initiative.labels ?? []).join(' ')} title={initiative.description ?? description}>
-              {link ? <a href={hrefFor(link)}>{initiative.name}</a> : initiative.name}
-            </li>;
-          })}</ul>
+            return <div key={initiative.name} className={['status', 'initiative', id, ...(initiative.labels ?? []).map((label) => `initiative-label-${label}`)].join(' ')}>
+              <a href={link ? hrefFor(link) : undefined} tabIndex={link ? undefined : 0} data-bs-toggle="tooltip"
+                data-bs-placement="top" title={initiative.description ?? description}>{initiative.name}</a>
+            </div>;
+          })}
         </td>)}</tr>
-      </tbody>)}
+      </React.Fragment>)}</tbody>
     </table>
-    <h2>References</h2>
+    <h2 id="references">References</h2>
     <ul>
       <li><a href={jep14}>Roadmap process documentation (JEP-14)</a></li>
-      <li><a href={`${jep14}#submitting-roadmap-suggestions`}>Suggest a new roadmap item</a></li>
+      <li><a href={`${jep14}#submitting-roadmap-suggestions`}>HOWTO: Suggest a new roadmap item</a></li>
       <li><a href="https://github.com/jenkins-infra/jenkins.io/blob/master/content/_data/roadmap/roadmap.yml">Open data (roadmap.yml)</a></li>
       <li><a href="https://github.com/jenkins-infra/jenkins.io/blob/master/content/_data/roadmap/archive.yml">Archive (completed and withdrawn roadmap items)</a></li>
     </ul>
@@ -191,12 +191,12 @@ const components = {
   'project-ideas': Ideas,
   'project-adopters': Adopters,
   'project-board': Board,
-  'project-roadmap': Roadmap,
   'project-jam-suggest': Suggest,
   'project-gsoc-detail': GsocDetail,
 };
 
 export function ProjectContent({ page, hrefFor = (href) => href }) {
+  if (page.kind === 'project-roadmap') return <Roadmap page={page} hrefFor={hrefFor} />;
   const Component = components[page.kind];
   return <div className="doc-body">
     {Component ? <Component page={page} hrefFor={hrefFor} /> : <Html html={page.html} />}

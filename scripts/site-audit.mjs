@@ -1,9 +1,10 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { resolveBlogTagAlias } from './blog-tag-aliases.mjs';
 
 const [baseline, ...outputs] = process.argv.slice(2);
 if (!baseline || !outputs.length) {
-  throw new Error('Usage: node scripts/migration-audit.mjs BASELINE_SITE GENERATED_SITE...');
+  throw new Error('Usage: node scripts/site-audit.mjs BASELINE_SITE GENERATED_SITE...');
 }
 
 async function filesAt(root, prefix = '') {
@@ -23,7 +24,13 @@ for (const path of (await filesAt(baseline)).sort()) {
   const counts = report.get(family) ?? { pages: 0, files: 0, missingPages: [], missingFiles: [] };
   if (path.endsWith('.html')) {
     counts.pages++;
-    if (!covered.has(path)) counts.missingPages.push(`/${path.replace(/(^|\/)index\.html$/, '$1')}`);
+    const route = `/${path.replace(/(^|\/)index\.html$/, '$1')}`;
+    const alias = resolveBlogTagAlias(route);
+    if (alias && covered.has(`${alias.slice(1)}index.html`)) {
+      (counts.serverRedirects ??= []).push({ from: route, to: alias });
+    } else if (!covered.has(path)) {
+      counts.missingPages.push(route);
+    }
   } else {
     counts.files++;
     if (!covered.has(path)) counts.missingFiles.push(`/${path}`);

@@ -49,6 +49,15 @@ function* walk(root, dir = '') {
   }
 }
 
+export function* legacyDocKeys(source) {
+  for (const area of ['book', 'tutorials']) {
+    for (const relative of walk(path.join(source, area))) {
+      if (!relative.startsWith('resources/') && !path.basename(relative).startsWith('_') &&
+          /\.(adoc|html\.haml)$/.test(relative)) yield keyOf(`${area}/${relative}`)
+    }
+  }
+}
+
 function frontMatter(text) {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/)
   return match ? [parse(match[1]), text.slice(match[0].length)] : [{}, text]

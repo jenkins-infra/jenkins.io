@@ -12,6 +12,15 @@ import { loadPublicFiles } from './public-files.mjs';
 import { loadProjects } from './projects.mjs';
 import { loadReleases, loadWarChecksum } from './releases.mjs';
 import { loadSecurity } from './security.mjs';
+import { loadUpgradeGuide } from './upgrade-guide.mjs';
+import { loadLegacyRedirects } from './legacy-redirects.mjs';
+import { loadReferences } from './references.mjs';
+import { collectStaticAssets, loadVendorAssets } from './static-assets.mjs';
+import { loadAuthoredPages } from './authored-pages.mjs';
+import { loadCommunity } from './community.mjs';
+import { loadCompatibilityPages } from './compatibility-pages.mjs';
+import { blogTagAliases } from '../scripts/blog-tag-aliases.mjs';
+import { projectSidebar } from './project-sidebar.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(root, '..');
@@ -19,8 +28,9 @@ const contentDir = join(repo, 'content');
 const scopeFile = '_react-preview/routes.json';
 function pageFile(route) {
   if (route === '/') return 'index.html';
+  if (route === '/authors/') return 'authors/index.html';
   const path = decodeURIComponent(route.slice(1));
-  if (!route.startsWith('/') || !/^(?:doc|blog|download|changelog(?:-stable|-old|-stable-old|-preview|\.html)?|security|projects?)\//.test(path)
+  if (!route.startsWith('/') || !/^(?:doc|blog|download|changelog(?:-stable|-old|-stable-old|-preview|\.html)?|security|projects?|content|node|redirect|participate|infra|pipeline|events|sigs|solutions|s|404|100k|account|chat|conduct|donate|event-calendar|friend|jenkins-20-proposals|merchandise|mit-license|press|support|welcome|2\.0|artwork|awards|books|images\/jams\/ToulouseJam\/README|license|mailing-lists|plugins|stable-rc|template|templates)\//.test(path)
       || /[\\\x00-\x1f]|\/\//.test(path) || path.split('/').some((part) => part === '.' || part === '..')
       || !(path.endsWith('/') || path.endsWith('.html'))) throw new Error(`Invalid React route: ${route}`);
   return path.endsWith('/') ? `${path}index.html` : path;
@@ -28,7 +38,7 @@ function pageFile(route) {
 function checkAsset(path) {
   if (typeof path !== 'string' || /[\\\x00-\x1f]/.test(path)
       || path.split('/').some((part) => !part || part === '.' || part === '..')
-      || !/^(?:[\w.-]+\.(?:ico|pdf|png|svg|webmanifest|xml|rss)|\.well-known\/security\.txt|(?:_react-preview|images|doc\/book\/resources|changelog(?:-stable)?|security|projects?|download)\/.+)$/.test(path)
+      || !/^(?:[\w.-]+\.(?:ico|pdf|png|svg|webmanifest|xml|rss)|\.well-known\/security\.txt|doc\/(?:pipeline\/steps|developer\/extensions)\/contents\.json|(?:_react-preview|assets\/bower|css|files|fonts|images|js|sites|verifications|stylesheets|doc\/(?:book\/resources|developer\/security\/resources|tutorials\/kubernetes)|changelog(?:-stable)?|security|projects?|download)\/.+)$/.test(path)
       || path.endsWith('.html')) throw new Error(`Unexpected React asset: ${path}`);
 }
 const { values } = parseArgs({
@@ -38,12 +48,13 @@ const { values } = parseArgs({
     'legacy-origin': { type: 'string', default: productionOrigin },
     'release-history': { type: 'string' },
     'lts-routes': { type: 'string' },
+    indexable: { type: 'boolean' },
     help: { type: 'boolean' },
   },
 });
 
 if (values.help) {
-  console.log(`Usage: node website/build.mjs [--build-dir build] [--output-dir DIR] [--legacy-origin ${productionOrigin}|local]
+  console.log(`Usage: node website/build.mjs [--build-dir build] [--output-dir DIR] [--legacy-origin ${productionOrigin}|local] [--indexable]
 Output defaults to BUILD_DIR/react and must be a dedicated subdirectory of BUILD_DIR.
 The build root must be inside the checkout, separate from source trees and _site.
 Use --legacy-origin local when a combined preview supplies the other routes.`);
@@ -107,17 +118,35 @@ if (await statIfPresent(output) && (await readdir(output)).length) {
 }
 
 const { pages, nav, assets } = await loadPages(contentDir, legacyOrigin);
-const blog = await loadBlog(contentDir, legacyOrigin, assets);
+const authored = await loadAuthoredPages(contentDir, legacyOrigin, assets);
+pages.push(...authored.pages);
+nav.developer = authored.developer;
+const blog = await loadBlog(contentDir, legacyOrigin, assets, authored.pages);
 pages.push(...blog.pages);
+pages.push(...await loadCommunity(contentDir, authored.pages, blog));
+pages.push(...await loadCompatibilityPages(contentDir, authored.pages, legacyOrigin, assets));
 pages.push(await loadHome(contentDir, assets, blog.pages));
-const sections = await Promise.all([
+const [projects, releases, security, references] = await Promise.all([
   loadProjects(contentDir, legacyOrigin, assets),
   loadReleases(contentDir, legacyOrigin, assets, {
     checksumFor: (version) => loadWarChecksum(version, { cacheDir: join(buildDir, 'war-checksums') }),
   }),
   loadSecurity(contentDir, legacyOrigin, assets),
+  loadReferences(contentDir, legacyOrigin, assets),
 ]);
+const sections = [projects, releases, security, references];
+nav.javadocVersions = [...new Map(releases.ltsEntries.slice(0, 9).reverse()
+  .map(({ version }) => [version.split('.').slice(0, 2).join('.'), version])).values()].reverse();
 for (const section of sections) pages.push(...section.pages);
+const [guides, legacyRedirects] = await Promise.all([
+  loadUpgradeGuide(contentDir, legacyOrigin, assets, releases.stableVersion),
+  loadLegacyRedirects(contentDir),
+]);
+pages.push(...guides, ...legacyRedirects);
+for (const page of pages) {
+  const sidebar = projectSidebar(page, blog.posts);
+  if (sidebar) page.projectSidebar = sidebar;
+}
 const publicFiles = await loadPublicFiles(contentDir, pages, {
   releaseHistory: values['release-history'], ltsRoutes: values['lts-routes'],
 });
@@ -147,14 +176,21 @@ const siteShell = await readFile(join(repo, 'scripts/site-shell.mjs'));
 const legacyStyles = compile(join(contentDir, 'stylesheets/styles.scss'), { silenceDeprecations: ['import'] });
 const iconFiles = await Promise.all(asciidocIconAssets.map(async (path) =>
   [`_react-preview/${path}`, await readFile(join(contentDir, path))]));
+await collectStaticAssets(contentDir, assets);
+const vendorAssets = await loadVendorAssets(join(repo, 'node_modules'));
 for (const [path, data] of [[stylePath, styles.source], ['_react-preview/release-actions.mjs', releaseActions],
   ['_react-preview/site-shell.mjs', siteShell],
+  ['_react-preview/legacy-redirect-client.mjs', await readFile(join(root, 'legacy-redirect-client.mjs'))],
+  ['_react-preview/reference-filter.mjs', await readFile(join(root, 'reference-filter.mjs'))],
   ['_react-preview/code-copy.mjs', await readFile(join(repo, 'scripts/code-copy.mjs'))],
   ['_react-preview/code-copy.css', await readFile(join(repo, 'scripts/code-copy.css'))],
   ['_react-preview/styles.css', legacyStyles.css],
+  ['stylesheets/styles.css', legacyStyles.css],
   ['_react-preview/home-carousel.mjs', await readFile(join(root, 'home-carousel.mjs'))],
   ['_react-preview/blog-controls.mjs', await readFile(join(root, 'blog-controls.mjs'))],
-  ...iconFiles, ...blog.files, ...publicFiles, ...sections.flatMap(({ files }) => [...files])]) {
+  ['_react-preview/community-controls.mjs', await readFile(join(root, 'community-controls.mjs'))],
+  ['_react-preview/issue-chooser.mjs', await readFile(join(root, 'issue-chooser.mjs'))],
+  ...iconFiles, ...vendorAssets, ...blog.files, ...publicFiles, ...sections.flatMap(({ files }) => [...files])]) {
   checkAsset(path);
   addFile(path, data);
 }
@@ -166,6 +202,9 @@ for (const path of assets) {
 }
 
 const published = new Set(pages.map(({ route }) => route));
+for (const [from, to] of blogTagAliases) {
+  if (published.has(from) || !published.has(to)) throw new Error(`Invalid legacy tag redirect: ${from} → ${to}`);
+}
 function hrefFor(href, route) {
   if (/^(?:#|\?|\/\/|[a-z][a-z\d+.-]*:)/i.test(href)) return href;
   const { pathname, search, hash } = new URL(href, productionOrigin + route);
@@ -189,7 +228,7 @@ try {
   for (const page of pages) {
     const path = pageFile(page.route);
     addFile(path, renderPage({
-      page, nav, stylePath,
+      page, nav, stylePath, indexable: values.indexable,
       hrefFor: (href) => hrefFor(href, page.route),
       canonical: productionOrigin + page.route,
     }));

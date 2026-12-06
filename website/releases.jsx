@@ -3,6 +3,7 @@ import { parseFragment, serialize } from 'parse5';
 import rssIcon from '../content/images/symbols/rss.svg?raw';
 import { cloudProviders } from './releases.mjs';
 import { ContributorNote } from './contributor-note.jsx';
+import { HeadingPermalink } from './heading-permalink.jsx';
 
 const changeLabels = {
   security: 'Security', rfe: 'Enhancement', 'major rfe': 'Major enhancement',
@@ -144,6 +145,12 @@ function Symbol({ name }) {
   return <img src={`/images/symbols/${name}.svg`} alt="" width="24" height="24" />;
 }
 
+function DownloadHeading({ as: Heading = 'h2', id, className, children }) {
+  return <Heading id={id} className={className}>
+    {children}<HeadingPermalink className="download-permalink" id={id} label={children} />
+  </Heading>;
+}
+
 function Download({ page, hrefFor }) {
   return <>
     <p className="app-description">The Jenkins project produces two release lines: Stable (LTS) and weekly.
@@ -151,7 +158,9 @@ function Download({ page, hrefFor }) {
       See the links below for more information and recommendations about the release lines.</p>
     <div className="app-download-page__release-lines">
       {page.lines.map(({ key, label, changelog, war }) => <React.Fragment key={key}>
-        <h2 className="h4">{key === 'weekly' ? 'Weekly releases' : label}</h2>
+        <DownloadHeading id={key === 'weekly' ? 'weekly-releases' : 'stable-lts'} className="h4">
+          {key === 'weekly' ? 'Weekly releases' : label}
+        </DownloadHeading>
         <p className="app-description">{key === 'lts'
           ? 'Long-Term Support (LTS) release baselines are chosen every 12 weeks from the stream of regular releases. Every 4 weeks we release stable releases which include bug and security fix backports.'
           : 'This release line delivers bug fixes and new features rapidly to users and plugin developers who need them. It is generally delivered on a weekly cadence.'}
@@ -163,7 +172,7 @@ function Download({ page, hrefFor }) {
         </div>
       </React.Fragment>)}
     </div>
-    <h2>Downloading Jenkins</h2>
+    <DownloadHeading id="downloading-jenkins">Downloading Jenkins</DownloadHeading>
     <p className="app-description">Jenkins is distributed as WAR files, native packages, installers, and Docker images.
       Follow these installation steps:</p>
     <ol className="app-description">
@@ -175,7 +184,9 @@ function Download({ page, hrefFor }) {
     <div className="app-download-page__downloads">
       {page.lines.map(({ key, version, war, platforms, checksum, checksumUrl }) => <section key={key}
         className="app-download-page__downloads__item" aria-labelledby={`downloads-${key}`}>
-        <h3 id={`downloads-${key}`} className="app-download-page__download-header">Download Jenkins {version}{key === 'lts' ? ' LTS' : ''} for:</h3>
+        <DownloadHeading as="h3" id={`downloads-${key}`} className="app-download-page__download-header">
+          {`Download Jenkins ${version}${key === 'lts' ? ' LTS' : ''} for:`}
+        </DownloadHeading>
         <div className="app-download-page__download-list">
           <div className="app-download-page__war">
             <a className="app-download-page__war-link" href={`https://get.jenkins.io/${war}/${version}/jenkins.war`}>
@@ -198,7 +209,9 @@ function Download({ page, hrefFor }) {
       </section>)}
     </div>
     <p className="app-description">Packages marked third party may not be updated as frequently as packages supported by the Jenkins project directly and may lack the latest security fixes.</p>
-    <h2 className="app-download-page__cloud-heading">Deploying Jenkins in public cloud</h2>
+    <DownloadHeading id="deploying-jenkins-in-public-cloud" className="app-download-page__cloud-heading">
+      Deploying Jenkins in public cloud
+    </DownloadHeading>
     <p className="app-description">Many public cloud vendors provide their own Jenkins installation guides and packages.
       The guides provide instructions to deploy, maintain, and upgrade on the specific public cloud.
       Such guides may be used to quickly deploy Jenkins and, in many cases,

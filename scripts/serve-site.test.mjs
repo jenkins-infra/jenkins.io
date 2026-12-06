@@ -1,35 +1,45 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { assembleSite } from './assemble-site.mjs';
 
-test('serves both previews without changing unrelated legacy routes', { timeout: 10_000 }, async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'jenkins-preview-test-'));
+test('serves both renderers with legacy fallback', { timeout: 10_000 }, (t) => verifyPreview(t, false));
+test('serves both renderers without legacy fallback', { timeout: 10_000 }, (t) => verifyPreview(t, true));
+
+async function verifyPreview(t, standalone) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'jenkins-preview-test-'));
   t.after(() => rm(root, { recursive: true }));
   const home = '/doc/lts/2.580/';
   const page = `${home}book/installing/`;
-  const base = join(root, 'migration/antora/doc/lts');
+  const rendered = join(root, 'rendered');
+  const base = join(rendered, 'antora/doc/lts');
   const files = [
+    [join(rendered, 'antora/.jenkins-antora-output'), 'Jenkins Antora LTS\n'],
+    [join(rendered, 'react/_react-preview/routes.json'), '{"renderer":"react"}'],
     [join(base, 'routes.json'), JSON.stringify({
       latest: '2.580',
       retiredLines: ['2.452'],
       lines: [{ line: '2.580', home, patches: ['2.580.1'], routes: { 'book/installing/': page } }],
     })],
     [join(base, 'redirects.json'), JSON.stringify({
-      redirects: [{ from: '/doc/lts/', to: home }],
-      legacyCandidates: [
+      redirects: [
+        { from: '/doc/lts/', to: home },
         { from: '/doc/book/installing/', to: page },
-        { from: '/doc/upgrade-guide/2.580/', to: `${home}upgrade-guide/` },
+        { from: '/doc/book/removed/', to: home },
+        { from: '/doc/tutorials/old/', to: `${page}#install` },
       ],
     })],
-    [join(root, 'migration/antora', page, 'index.html'), 'Antora Handbook'],
-    [join(root, 'migration/react/index.html'), 'React home'],
-    [join(root, 'migration/react/doc/index.html'), 'React docs'],
-    [join(root, 'migration/react/.well-known/security.txt'), 'Contact: https://www.jenkins.io/security/reporting/'],
+    [join(rendered, 'antora', page, 'index.html'), 'Antora Handbook'],
+    [join(rendered, 'react/index.html'), 'React home'],
+    [join(rendered, 'react/doc/index.html'), 'React docs'],
+    [join(rendered, 'react/404/index.html'), 'React not found'],
+    [join(rendered, 'react/.well-known/security.txt'), 'Contact: https://www.jenkins.io/security/reporting/'],
+    [join(rendered, 'react/rss.xml'), '<feed/>'],
     [join(root, 'legacy/index.html'), 'Legacy home'],
     [join(root, 'legacy/404/index.html'), 'Legacy not found'],
     [join(root, 'legacy/doc/book/removed/index.html'), 'Removed Handbook page'],
@@ -41,9 +51,14 @@ test('serves both previews without changing unrelated legacy routes', { timeout:
     await writeFile(path, contents);
   }
 
+  if (standalone) {
+    await assembleSite(rendered);
+    await writeFile(join(rendered, 'site/.jenkins-migration-output.json'), '{}');
+  }
+  const args = standalone ? ['--standalone', join(rendered, 'site')] : [join(root, 'legacy'), rendered];
   const child = spawn(process.execPath, [
-    new URL('./migration-preview.mjs', import.meta.url).pathname,
-    join(root, 'legacy'), join(root, 'migration'),
+    new URL('./serve-site.mjs', import.meta.url).pathname,
+    ...args,
   ], {
     env: { ...process.env, LISTEN: '', PORT: '0' },
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -66,6 +81,7 @@ test('serves both previews without changing unrelated legacy routes', { timeout:
     ['/doc/lts/', home],
     ['/doc/book/installing?ref=legacy', `${page}?ref=legacy`],
     ['/doc/book/removed/', home],
+    ['/doc/tutorials/old/index.html?ref=legacy', `${page}?ref=legacy#install`],
     ['/doc/lts/2.452/book/installing/', page],
     ['/doc/lts/2.452/book/missing/', home],
     ['/doc/lts/2.580.1/book/installing/', page],
@@ -79,15 +95,18 @@ test('serves both previews without changing unrelated legacy routes', { timeout:
     [page, 'Antora Handbook'],
     ['/doc/', 'React docs'],
     ['/.well-known/security.txt', 'Contact: https://www.jenkins.io/security/reporting/'],
-    ['/doc/upgrade-guide/2.580/', 'Legacy upgrade guide'],
+    ['/rss.xml', '<feed/>'],
+    ...(!standalone ? [['/doc/upgrade-guide/2.580/', 'Legacy upgrade guide']] : []),
   ]) {
     const response = await request(path);
     assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get('x-robots-tag'), 'noindex');
     assert.equal(await response.text(), expected, path);
   }
-  for (const path of ['/doc/lts/9.999/', '/doc/lts/2.580.999/', '/doc/book/missing/', '/missing/']) {
+  for (const path of ['/doc/lts/9.999/', '/doc/lts/2.580.999/', '/doc/book/missing/', '/missing/',
+    ...(standalone ? ['/doc/upgrade-guide/2.580/', '/.jenkins-site-output.json', '/.jenkins-migration-output.json'] : [])]) {
     const response = await request(path);
     assert.equal(response.status, 404, path);
-    assert.equal(await response.text(), 'Legacy not found');
+    assert.equal(await response.text(), 'React not found');
   }
-});
+}

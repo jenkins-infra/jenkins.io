@@ -77,7 +77,8 @@ When they are ready, you will push your changes to your fork and submit a PR fro
 
 This project uses GNU/Make and Docker to generate the fully static link:https://jenkins.io[jenkins.io] website.
 If you need to install Docker, utilize the instructions for link:https://docs.docker.com/engine/install/[Docker Engine] or link:https://docs.docker.com/desktop/[Docker Desktop] depending on your environment.
-The key tool to convert source code into the site is the link:https://github.com/awestruct/awestruct[Awestruct] static site generator, which is downloaded automatically as part of the build process.
+Antora renders the versioned LTS documentation, and React with Vite renders the rest of the static site.
+Both renderers use Asciidoctor for AsciiDoc content. Node.js also fetches and prepares external build inputs.
 
 Ensure that GNU Make, Curl, and Docker are available on your machine.
 
@@ -87,7 +88,8 @@ If you do not have Docker installed, refer to the official installation guides:
 
 * https://docs.docker.com/get-docker/
 
-Ensure that Docker is running before executing any build commands.
+Ensure that Docker is running before executing any build commands, or use the pinned local Node.js runtime with `USE_LOCAL_NODE=true`.
+Use a full Git checkout so Antora can read the pinned LTS snapshots. For a shallow checkout, run `git fetch --unshallow`.
 
 Additionally, verify that the required tools are available in your system:
 
@@ -111,8 +113,7 @@ https://docs.docker.com/engine/storage/bind-mounts/#considerations-and-constrain
 
 Docker must be version 17.04 or greater.
 
-NOTE: This project requires specific Ruby and Node.js versions as specified in `.ruby-version` and `.node-version` files respectively.
-These versions are automatically managed by Updatecli and kept in sync with the CI environment.
+NOTE: The Node.js version in `.node-version` is managed by Updatecli and kept in sync with CI.
 
 [[make-targets]]
 === `make` Targets
@@ -123,54 +124,30 @@ You can run `make help` to see a list of all available targets.
 
 * *all* (default target) will run a full build of the site, including `prepare`, `generate`, and `archive`.
 This also downloads and regenerates external resources.
-* *clean* will remove all build output and dependencies in preparation for a full rebuild.
+* *clean* removes ignored build output and dependencies in preparation for a full rebuild.
 * *prepare* will download external dependencies and resources necessary to build the site.
 As an optimization to make iterating on content locally more pleasant, dependencies and resources are not downloaded again unless the `clean` target is called first.
 The exception is `all`, which downloads and regenerates external resources (but does not download dependencies because they are more bandwidth intensive).
-* *generate* will explicitly generate static website files.
-* *run* runs a live-reloading development server on link:http://localhost:4242/[localhost:4242].
-* *check* looks for typos.
+* *generate* builds `build/_site/` without archiving it.
+* *run* builds and serves a separate live-reloading preview on link:http://localhost:4242/[localhost:4242]. Use `PREVIEW_PORT` to change the port. Failed rebuilds leave the last successful preview available.
+* *site-check* builds and validates an isolated site in `build/staging/`. Use *site-preview* to serve it without live reload.
+* *check* checks hard-coded URLs, typos (with SARIF output), and filenames.
+* *check-broken-links* checks internal URLs in both renderers and writes `build/check-broken-links.txt`. Missing targets fail the command.
 Use *check* to examine the documentation for typos and spelling mistakes before you submit a PR.
 
-=== Previewing the Antora and React migration
+Existing generated output with the previous ownership filename is updated automatically on the next successful build.
+If the build refuses to replace an output directory because it cannot verify ownership, move that directory aside and rerun the command.
 
-The migration preview does not replace `make` or `make run`.
-Production builds still use Awestruct while the migrated routes are checked against it.
+`make archive` packages the site under `build/archives/`. Use `BUILD_DIR`, `OUTPUT_DIR`, and `VERSION` to override its location, source directory, and name.
+`make fetch` caches external inputs for downloads, Pipeline examples, and generated references. Use `make fetch-reset` to invalidate the cache.
+Use `SHOW_ASCIIDOCTOR_WARNINGS=1` with `make generate` or `make run` to show Asciidoctor warnings; errors and warnings from other tools are always visible.
 
-* Run `make` to build the existing site, then `make migration-baseline` to record its page paths, titles, canonical URLs, redirect metadata, heading anchors, and assets.
-  The inventory is written to `build/migration/baseline.json`.
-* `make migration-build` builds the Antora and React previews under `build/migration/`, leaving `build/_site` untouched.
-  `make migration-check` also checks the generated Antora and React pages and the preview routing behavior.
-  Both renderers hide Asciidoctor warnings by default without hiding errors or warnings from other tools.
-  Run `make migration-build SHOW_ASCIIDOCTOR_WARNINGS=1` to show those warnings; the setting also works with `make migration-preview`.
-* After a clean legacy build, run `make migration-audit` to list URLs and assets with no same-path replacement in `build/migration/audit.json`.
-  The report does not treat redirects served by the preview as generated replacements, so review the legacy Handbook URLs separately.
-* `make migration-preview` builds both previews and serves them at link:http://localhost:4242/[localhost:4242], falling back to the Awestruct output for routes that have not migrated.
-  If `make run` or another preview is already using port 4242, stop it with Ctrl+C in its original terminal or run `make migration-preview PREVIEW_PORT=4243` and open link:http://localhost:4243/[localhost:4243].
-  Restart the preview to pick up renderer or content edits.
-  Open `/doc/lts/` for the Antora version selector or `/doc/` for the React documentation landing page.
-  Both previews use the shared Jenkins navbar and footer from `jenkins-io-components`, loaded from the same CDNs as the legacy site.
-  Both previews serve Font Awesome locally for AsciiDoc callouts and inline icons.
-  Both previews provide a Copy button for code blocks when the browser allows clipboard access.
-  Antora shows previous, current, and next pages above and below the content in sidebar order, including nested pages.
-  Basic navigation and footer links remain available without the component bundle; the Antora version selector is independent of it.
-  The React preview also renders `/blog/`, including posts, tag and contributor archives, pagination, and the Atom feeds.
-  It also renders the homepage, downloads, changelogs, security advisories, governance, and project pages.
-  The React build compiles the existing `content/stylesheets/` Sass with Node, and Antora uses its shared theme colors.
-  Homepage carousel slides still come from `content/_data/indexpage/carousel.yml`, and the homepage and blog share the same post cards.
-  The carousel's thin line indicators jump directly to a slide, and the play/pause icon controls automatic rotation.
-  Rotation waits while the pointer or keyboard focus is inside the carousel, and starts paused when reduced motion is enabled.
-  Sponsor logos are loaded as standalone SVG images. Theme-dependent logo fills must be defined inside the SVG because they cannot inherit the page's CSS variables.
-  Blog cards and article bylines show compact avatar stacks for posts with two or more authors.
-  The preview publishes `.well-known/security.txt`, release feeds, and a sitemap for the React and Antora artifacts.
-  `make fetch-reset` invalidates the cached plugin release history used to build `releases.rss`.
-  The build caches official WAR checksums by version in `$(BUILD_DIR)/war-checksums`.
-  The homepage and download page share the contributor note, using `content/_data/indexpage/thank_you.yml` when the contributor data has been fetched.
-  The download page displays those checksums even without JavaScript; copying, automatic Windows downloads, and live changelog voting use a small client script.
-  Changelog indexes and individual release pages reuse the legacy release styles; the weather buttons show community ratings when the rating service is available.
-  Both renderers follow your system's light or dark appearance preference.
-  The Antora snapshots require the pinned commits from this repository's history; use a full clone or unshallow the checkout before building.
-  If you switch between local Node (`USE_LOCAL_NODE=true`) and Docker, Make reinstalls the lockfile dependencies when the current native binding cannot load.
+Open `/doc/lts/` for the ten pinned LTS lines and `/doc/` for the documentation landing page.
+Edit shared upgrade notes in `content/_data/upgrades/`; see link:antora/BUILD.adoc[the Antora build guide] for snapshot promotion and hosting rules.
+Versioned Handbook and tutorial pages come from the pinned Git revisions, so changes to their working-tree copies do not alter published snapshots.
+
+`make docker_build` and `make docker_run` serve the static site with nginx and the generated compatibility redirects.
+GitHub automation handles publication separately.
 
 == Editing content
 
@@ -299,6 +276,8 @@ Only the `name:` and `github:` sections are mandatory.
 You may also add an avatar image file for yourself in `content/images/avatars/` with the file named `yourgithubname.jpg`.
 You can use an image file with one of the following extensions: `.bmp`, `.gif`, `.ico`, `.jpg`, `.jpeg`, `.png`, `.svg`.
 The image should be square (e.g. 400x400 pixels) to render properly.
+SIG member lists and Google Season of Docs project teams use the display name and avatar from this contributor profile. If no image is provided, they show a default avatar.
+The link:/blog/authors/[blog contributor directory] lists published blog authors by post count and displays the social links from their contributor profiles.
 
 === Adding documentation
 
@@ -448,10 +427,8 @@ For example, the changelog for link:https://jenkins.io/changelog/#v2.396[Jenkins
 
 ==== Adding a Solution page
 
-Solution pages are somewhat *special* because they are generally not AsciiDoc files, but rather link:http://haml.info[Haml] templates.
-All the solution pages are located in the link:content/solutions[`content/solutions/`] directory hierarchy, with some data provided for the solution pages in link:content/_data/solutions[`content/_data/solutions/`].
-
-IMPORTANT: The naming of a solution page template (`pipeline.html.haml`) must match the data file in `content/_data/solutions`, e.g. `pipeline.yml`
+Create an AsciiDoc page in `content/solutions/<name>/index.adoc` with `layout: solution`.
+Add a matching `content/_data/solutions/<name>.yml` for related resources, plugins, and blog tags.
 
 New solution pages should help guide a reader to documentation and resources about a very specific topic, or use-case, on Jenkins.
 How specific/niche the solution pages should be requires a bit of judgement.
@@ -581,27 +558,26 @@ If working via a local clone, commit the change, push to a branch, and start a P
 
 === Adding a stand-alone page
 
-Encouraged formats:
+Use link:https://docs.asciidoctor.org/asciidoc/latest/syntax-quick-reference/[AsciiDoc] for authored content.
+Follow an existing page under `content/`. For a new top-level page, register its source in `website/authored-pages.mjs` and its route family in `website/build.mjs`.
+Use a descriptive lowercase filename. Custom page layouts are React components under `website/`.
+Pages that use the project layout (including SIG and outreach project pages) build their **On this page** sidebar from AsciiDoc section headings.
+Use the page's `tags` to filter **Recent Blog Posts**, or set `noblogs: true` to hide that list.
 
-* link:https://asciidoctor.org[Asciidoctor] for basic content creation.
-** link:https://asciidoctor.org/docs/asciidoc-syntax-quick-reference/[AsciiDoc syntax quick reference]
-* link:http://haml.info[Haml] for more advanced/custom page creation.
-** link:http://haml.info/docs/yardoc/file.REFERENCE.html[Haml syntax reference]
+=== Updating the Jenkins roadmap
 
-Adding a new page is as easy as adding a new file to the link:content/[`content/`] directory.
-Remember that the filename you choose *will be the URL of your page*, so ensure you have a *lowercase* and useful filename.
+Edit `content/_data/roadmap/roadmap.yml` to update the categories, initiative statuses, or filter labels on `/project/roadmap/`.
+Keep completed items that should no longer appear on the board in `content/_data/roadmap/archive.yml`.
 
-The link:content/index.html.haml[`content/index.html.haml`] page is one such example of a special-case, standalone page.
+=== Updating the download page
 
-==== Clean URLs
-
-To have a clean URL such as "https://jenkins.io/my-clean-url", you would need to create a directory with your content in it.
-Using the above example, I would create the directory `content/my-clean-url` and if I were creating an Asciidoc file, I would then create the file `content/my-clean-url/index.adoc`.
-(Advanced Haml users would create `content/my-clean-url/index.html.haml`).
+Keep the existing heading IDs on link:/download/[the download page] so inbound links with fragments continue to work.
+Edit the cloud provider list in `website/releases.mjs`. Logos in `content/images/symbols/` should work as standalone SVG images and be legible on the light logo surface used in dark mode.
 
 === Adding a Logo
 
 To add a new logo, submit a PR, adding a new metadata `.yml` file in `content/_data/logo` and a new directory containing the logo assets into `content/images/logos/`.
+The link:/artwork/[Artwork gallery] sorts cards by metadata ID (the filename without `.yml`). Each card's permalink is derived from its `name`, so renaming artwork changes its fragment URL.
 
 Logo requirements:
 

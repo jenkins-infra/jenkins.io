@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { parseFragment, serialize } from 'parse5';
 import { parse } from 'yaml';
 import { linkTo, productionOrigin, renderAsciiDoc, splitFrontmatter } from './content.mjs';
+import { hasProjectSidebar } from './project-sidebar.mjs';
 
 const pageExtension = /\.(?:adoc|md|html\.haml)$/;
 const publicFile = /\.(?:adoc_text|gif|mp4|pdf|png|webm)$/;
@@ -77,14 +78,14 @@ export async function loadProjects(contentDir, legacyOrigin, assets = new Set())
       ? href : linkTo(path + url.search + url.hash, route, legacyOrigin);
   }
 
-  function render(body, route) {
+  function render(body, route, outline = false) {
     const input = body.replace(/^include::doc\/book\/blueocean\/_blue-ocean-status\.adoc\[\]$/gm, () => blueOceanStatus)
       .replace(/(image::)\.\.\/project\/election-walkthrough-screenshots\//g, '$1/project/election-walkthrough-screenshots/')
       .replace(/\b(plugin|jira):([\w.-]+)\[([^\]\n]*)\]/g, (_, macro, id, label) => (
         `link:${macro === 'plugin' ? 'https://plugins.jenkins.io/' : 'https://issues.jenkins.io/browse/'}${id}[${label || id}]`
       ));
     const renderedAssets = new Set();
-    const result = renderAsciiDoc(input, route, '', renderedAssets);
+    const result = renderAsciiDoc(input, route, '', renderedAssets, { outline });
     for (const path of renderedAssets) if (!files.has(path)) assets.add(path);
     const fragment = parseFragment(result.html);
     function visit(node) {
@@ -180,7 +181,7 @@ export async function loadProjects(contentDir, legacyOrigin, assets = new Set())
     if (typeof metadata.title !== 'string' || !metadata.title.trim()) throw new Error(`Missing title in ${source}`);
     const page = { route, source, metadata };
     if (source.endsWith('.haml')) return special(page, body);
-    Object.assign(page, render(source.endsWith('.md') ? applicationAsciiDoc(body) : body, route));
+    Object.assign(page, render(source.endsWith('.md') ? applicationAsciiDoc(body) : body, route, hasProjectSidebar(metadata)));
     if (/^gsocproject(?:idea|[23])?$/.test(metadata.layout)) {
       page.kind = 'project-gsoc-detail';
       page.team = {

@@ -10,6 +10,8 @@ const pathSegment = (name) => encodeURIComponent(name).replaceAll('%2F', '/');
 const authorPath = (name) => `/blog/authors/${pathSegment(authorSlug(name))}/`;
 const tagPath = (tag) => `/blog/tags/${pathSegment(tag)}/`;
 const archivePath = (root, index) => index ? `${root}page/${index + 1}.html` : root;
+const newestFirst = (a, b) => b.published.localeCompare(a.published)
+  || Number(b.metadata.sequence ?? 0) - Number(a.metadata.sequence ?? 0) || a.route.localeCompare(b.route);
 const xml = (value) => String(value).replace(/[&<>"']/g, (character) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[character]
 ));
@@ -49,14 +51,14 @@ ${post.tags.map(({ name }) => `<category term="${xml(name)}"/>`).join('')}
 </feed>\n`;
 }
 
-export async function loadBlog(contentDir, legacyOrigin, assets) {
+export async function loadBlog(contentDir, legacyOrigin, assets, authoredPages = []) {
   const read = (source) => readFile(join(contentDir, source), 'utf8');
   const avatars = new Map();
   for (const file of (await readdir(join(contentDir, 'images/avatars'))).sort()) {
     const match = /^(.+)\.(bmp|gif|ico|jpe?g|png|svg)$/i.exec(file);
     if (match && !avatars.has(match[1])) avatars.set(match[1], `images/avatars/${file}`);
   }
-  for (const icon of ['rss', 'x', 'linkedin', 'mastodon', 'bluesky']) assets.add(`images/symbols/${icon}.svg`);
+  for (const icon of ['rss', 'x', 'linkedin', 'mastodon', 'bluesky', 'blog', 'github']) assets.add(`images/symbols/${icon}.svg`);
   const profiles = new Map();
   for (const file of (await readdir(join(contentDir, '_data/authors'))).sort()) {
     if (!file.endsWith('.adoc')) continue;
@@ -66,8 +68,15 @@ export async function loadBlog(contentDir, legacyOrigin, assets) {
     const route = authorPath(id);
     const avatar = avatars.get(id);
     if (avatar) assets.add(avatar);
+    const blogUrl = typeof metadata.blog === 'string' ? URL.parse(metadata.blog) : null;
+    const social = [
+      ['blog', 'Blog', blogUrl && ['http:', 'https:'].includes(blogUrl.protocol) ? metadata.blog : null],
+      ['github', 'GitHub', metadata.github && `https://github.com/${encodeURIComponent(metadata.github)}`],
+      ['x', 'X (formerly Twitter)', metadata.twitter && `https://twitter.com/${encodeURIComponent(metadata.twitter)}`],
+      ['linkedin', 'LinkedIn', metadata.linkedin && `https://www.linkedin.com/in/${encodeURIComponent(metadata.linkedin)}`],
+    ].filter(([, , href]) => href);
     profiles.set(id, {
-      name: metadata.name ?? id, route, source, avatar,
+      name: metadata.name ?? id, route, source, avatar, social,
       html: renderAsciiDoc(body, route, legacyOrigin).html,
     });
   }
@@ -88,7 +97,8 @@ export async function loadBlog(contentDir, legacyOrigin, assets) {
     if (metadata.layout === 'redirect') {
       const target = new URL(metadata.redirect_url, productionOrigin + route);
       if (!['http:', 'https:'].includes(target.protocol)) throw new Error(`Invalid blog redirect in ${source}`);
-      redirects.push({ route, source, metadata: { title: 'Page moved' }, redirect: metadata.redirect_url });
+      redirects.push({ route, source, metadata: { title: 'Page moved', sequence: metadata.sequence },
+        published, redirect: metadata.redirect_url });
       continue;
     }
     if (metadata.layout !== 'post' || typeof metadata.title !== 'string') {
@@ -120,8 +130,7 @@ export async function loadBlog(contentDir, legacyOrigin, assets) {
     posts.push({ route, source, metadata, published, authors, tags, kind: 'post',
       ...article, teaser, previewImage, readingTime: Math.max(1, Math.ceil(words.length / 200)) });
   }
-  posts.sort((a, b) => b.published.localeCompare(a.published)
-    || Number(b.metadata.sequence ?? 0) - Number(a.metadata.sequence ?? 0) || a.route.localeCompare(b.route));
+  posts.sort(newestFirst);
 
   const spellings = new Map();
   for (const { tags } of posts) {
@@ -170,17 +179,35 @@ export async function loadBlog(contentDir, legacyOrigin, assets) {
         route: archivePath(root, index), kind: 'blog-archive', metadata: { title },
         source: profile?.source, profile, selectedTag, index, count,
         archiveRoot: root, events: root === '/blog/' ? events : null,
-        entries: entries.slice(index * perPage, (index + 1) * perPage), tags,
+        entries: entries.slice(index * perPage, (index + 1) * perPage).filter((post) => !post.redirect), tags,
         previous: index ? archivePath(root, index - 1) : null,
         next: index + 1 < count ? archivePath(root, index + 1) : null,
       });
     }
   }
-  archive('/blog/', 'The Jenkins Blog', posts);
+  // YearPosts paginated dated redirects too, but the card template skipped them.
+  archive('/blog/', 'The Jenkins Blog', [...posts, ...redirects].sort(newestFirst));
   for (const tag of tags) archive(tag.route, `Jenkins Blog: ${tag.name}`, tag.posts, { selectedTag: tag });
   for (const author of authors) archive(author.route, author.name, author.posts, { profile: author });
-  pages.push({ route: '/blog/authors/', kind: 'blog-authors', authors, metadata: { title: 'Jenkins Community Blog Contributors' } });
-  return { pages, files: new Map([
+  const sigs = authoredPages.filter(({ route, redirect, metadata }) =>
+    /^\/sigs\/[^/]+\/$/.test(route) && !redirect && metadata.links && metadata.logo);
+  const contributors = [...byAuthor].filter(([, author]) => author.posts.length > 0)
+    .sort(([aId, a], [bId, b]) => b.posts.length - a.posts.length || (aId < bId ? -1 : 1))
+    .map(([id, { name, route, avatar, social }]) => {
+      const memberships = sigs.flatMap(({ route, metadata: { logo, title, leads, participants } }) => {
+        const role = leads?.includes(id) ? 'Lead' : participants?.includes(id) ? 'Participant' : null;
+        return role ? [{ route, logo, title, role }] : [];
+      });
+      memberships.sort((a, b) => Number(b.role === 'Lead') - Number(a.role === 'Lead'));
+      return { name, route, avatar, social, memberships };
+    });
+  const directory = '/blog/authors/';
+  pages.push(
+    { route: directory, source: 'blog/authors/index.html.haml', kind: 'blog-authors', authors: contributors,
+      metadata: { title: 'Jenkins Community Blog Contributors' } },
+    { route: '/authors/', redirect: directory, kind: 'legacy-redirect', metadata: { title: 'Page moved' }, localized: [] },
+  );
+  return { pages, posts, events, profiles, files: new Map([
     ['rss.xml', atom(posts.slice(0, 50), '/rss.xml')],
     ['full-rss.xml', atom(posts, '/full-rss.xml')],
   ]) };

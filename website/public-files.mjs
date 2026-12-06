@@ -45,7 +45,8 @@ export async function loadPublicFiles(contentDir, pages, { releaseHistory, ltsRo
   const security = '.well-known/security.txt';
   files.set(security, await readFile(join(contentDir, security)));
   if (releaseHistory) files.set('releases.rss', makeReleaseFeed(JSON.parse(await readFile(releaseHistory, 'utf8'))));
-  const routes = new Set(pages.filter(({ redirect }) => !redirect).map(({ route }) => route));
+  const routes = new Set(pages.filter(({ redirect, kind }) =>
+    !redirect && !['not-found', 'download-template', 'plugin-template'].includes(kind)).map(({ route }) => route));
   if (ltsRoutes) {
     const inventory = JSON.parse(await readFile(ltsRoutes, 'utf8'));
     for (const { routes: version } of inventory.lines) {

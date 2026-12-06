@@ -5,6 +5,13 @@ import { BlogContent } from './blog.jsx';
 import { ReleaseContent } from './releases.jsx';
 import { SecurityContent, SecuritySidebar } from './security.jsx';
 import { ProjectContent } from './projects.jsx';
+import { UpgradeGuideContent } from './upgrade-guide.jsx';
+import { DeveloperReferenceSidebar, ReferenceContent } from './references.jsx';
+import { DeveloperContent } from './authored-pages.jsx';
+import { CommunityContent, communityKinds } from './community.jsx';
+import { CompatibilityContent, compatibilityKinds } from './compatibility-pages.jsx';
+import { ProjectSidebar } from './project-sidebar.jsx';
+import { HeadingPermalink } from './heading-permalink.jsx';
 
 const project = 'https://github.com/jenkins-infra/jenkins.io';
 const defaultDescription = 'Jenkins – an open source automation server which enables developers around the world to reliably build, test, and deploy their software';
@@ -96,17 +103,28 @@ function SiteFooter({ page, hrefFor }) {
   );
 }
 
-function Document({ page, canonical, nav, hrefFor, stylePath }) {
+function Document({ page, canonical, nav, hrefFor, stylePath, indexable }) {
   const { title, description = page.metadata.overview ?? defaultDescription } = page.metadata;
-  const socialImage = new URL(page.metadata.opengraph?.image || '/images/logo-title-opengraph.png', canonical).href;
+  const template = ['plugin-template', 'download-template'].includes(page.kind);
+  const pluginFrame = ['plugin-frame', 'plugin-template'].includes(page.kind);
+  const socialImage = template ? page.metadata.opengraph.image
+    : new URL(page.metadata.opengraph?.image || '/images/logo-title-opengraph.png', canonical).href;
   const blog = page.route.startsWith('/blog/');
-  const docs = page.route.startsWith('/doc/');
+  const docs = page.route.startsWith('/doc/') && page.kind !== 'pipeline-examples';
   const home = page.kind === 'home';
+  const events = page.kind === 'events-index';
+  const artwork = page.kind === 'artwork';
+  const download = page.kind === 'release-download';
+  const titleId = page.kind === 'project-roadmap' ? 'jenkins-roadmap'
+    : artwork ? 'artwork' : download ? 'download-and-deploy' : undefined;
   const security = page.kind?.startsWith('security-');
   const release = page.kind?.startsWith('release-');
   const changelog = page.kind === 'release-changelog' || page.kind === 'release-entry';
-  const releaseActions = page.kind === 'release-download' || page.kind === 'release-windows' || page.showRatings;
+  const releaseActions = download || page.kind === 'release-windows' || page.showRatings;
   const projects = /^\/projects?\//.test(page.route);
+  const extensionReference = page.kind === 'extension-reference';
+  const reference = extensionReference || page.kind?.startsWith('pipeline-reference');
+  const developer = page.route.startsWith('/doc/developer/');
   return (
     <html lang="en">
       <head>
@@ -115,38 +133,72 @@ function Document({ page, canonical, nav, hrefFor, stylePath }) {
         <title>{title}</title>
         <meta name="description" content={description} />
         <link rel="canonical" href={canonical} />
-        <meta name="robots" content="noindex" />
+        {(!indexable || page.kind === 'not-found') && <meta name="robots" content="noindex" />}
         <meta property="og:type" content="article" />
         <meta property="og:title" content={title} />
         <meta property="og:description" content={description} />
         <meta property="og:url" content={canonical} />
         <meta property="og:image" content={socialImage} />
         <meta name="twitter:card" content="summary_large_image" />
+        {template && <>
+          <meta name="twitter:title" content={title} />
+          <meta name="twitter:description" content={description} />
+          <meta name="twitter:image" content={socialImage} />
+        </>}
         <link rel="icon" href="/favicon.ico" />
         {blog && <link rel="alternate" type="application/atom+xml" title="Jenkins Blog" href="/rss.xml" />}
         <link rel="stylesheet" href="/_react-preview/css/font-awesome.min.css" />
         <link rel="stylesheet" href={`/${stylePath}`} />
         <link rel="stylesheet" href="/_react-preview/styles.css" />
         <link rel="stylesheet" href="/_react-preview/code-copy.css" />
+        {page.kind === 'project-roadmap' && <>
+          <link rel="stylesheet" href="/css/roadmap.css" />
+          <script defer src="/assets/bower/anchor-js/anchor.min.js" />
+          <script defer src="/assets/bower/bootstrap/js/bootstrap.bundle.min.js" />
+          <script defer src="/js/roadmap.js" />
+        </>}
         <script type="module" src="/_react-preview/site-shell.mjs" />
         {home && <script type="module" src="/_react-preview/home-carousel.mjs" />}
         {(page.kind === 'blog-archive' || (blog && page.metadata.links?.discourse)) &&
           <script type="module" src="/_react-preview/blog-controls.mjs" />}
         {releaseActions && <script type="module" src="/_react-preview/release-actions.mjs" />}
+        {page.kind === 'pipeline-reference-index' && <script type="module" src="/_react-preview/reference-filter.mjs" />}
+        {['events-index', 'feedback-form', 'feedback-thanks'].includes(page.kind) &&
+          <script type="module" src="/_react-preview/community-controls.mjs" />}
+        {page.kind === 'issue-chooser' && <script type="module" src="/_react-preview/issue-chooser.mjs" />}
       </head>
       <body>
         <a className="skip-link" href="#main-content">Skip to content</a>
         <SiteHeader page={page} hrefFor={hrefFor} />
+        {pluginFrame ? <CompatibilityContent page={page} hrefFor={hrefFor} /> :
         <div className={docs || security ? 'app-container doc-grid'
-          : home ? 'home-layout' : blog ? `app-container ${page.kind === 'post' ? 'blog-post-layout' : 'app-blog-page'}`
-            : changelog ? 'app-container app-container--compact app-changelog' : 'app-container'}>
+          : home ? 'home-layout' : page.kind === 'blog-authors' ? 'container author-directory'
+            : blog ? `app-container ${page.kind === 'post' ? 'blog-post-layout' : 'app-blog-page'}`
+            : changelog ? 'app-container app-container--compact app-changelog' : events ? 'container pt-5'
+              : artwork ? 'app-container app-container--compact app-artwork'
+                : page.projectSidebar ? 'app-container app-project-grid' : 'app-container'}>
           <main id="main-content" tabIndex={-1}>
-            {!home && !blog && !changelog && <h1>{title}</h1>}
+            {!home && !blog && !changelog && !events && !template && page.kind !== 'not-found' &&
+              <h1 id={titleId}>
+                {title}{(artwork || download) && <HeadingPermalink
+                  className={artwork ? 'artwork-permalink' : 'download-permalink'} id={titleId} label={title} />}
+              </h1>}
             {home ? <HomeContent page={page} hrefFor={hrefFor} />
               : blog ? <BlogContent page={page} canonical={canonical} />
               : security ? <SecurityContent page={page} hrefFor={hrefFor} />
               : release ? <ReleaseContent page={page} hrefFor={hrefFor} />
               : projects ? <ProjectContent page={page} hrefFor={hrefFor} />
+              : page.kind?.startsWith('upgrade-guide-') ? <UpgradeGuideContent page={page} hrefFor={hrefFor} />
+              : reference ? <ReferenceContent page={page} hrefFor={hrefFor} />
+              : communityKinds.has(page.kind) ? <CommunityContent page={page} hrefFor={hrefFor} />
+              : compatibilityKinds.has(page.kind) ? <CompatibilityContent page={page} hrefFor={hrefFor} />
+              : developer ? <DeveloperContent page={page} nav={nav} hrefFor={hrefFor} />
+              : page.kind === 'not-found' ? <div className="text-center py-5">
+                <img src="/images/fire-jenkins.svg" alt="" width="120" />
+                <h1>The page you requested could not be found.</h1>
+                <p><a href={hrefFor('/')}>Back to homepage</a></p>
+                <p>Use the site search to find related pages.</p>
+              </div>
               : <div className="doc-body" dangerouslySetInnerHTML={{ __html: page.html }} />}
             {page.hasFeedback && (
               <section className="doc-feedback" aria-label="Page feedback">
@@ -154,9 +206,11 @@ function Document({ page, canonical, nav, hrefFor, stylePath }) {
               </section>
             )}
           </main>
-          {docs && <Sidebar route={page.route} nav={nav} hrefFor={hrefFor} />}
+          {developer ? <DeveloperReferenceSidebar route={page.route} hrefFor={hrefFor} chapters={nav.developer} />
+            : docs && <Sidebar route={page.route} nav={nav} hrefFor={hrefFor} />}
           {security && <SecuritySidebar route={page.route} hrefFor={hrefFor} />}
-        </div>
+          {page.projectSidebar && <ProjectSidebar sidebar={page.projectSidebar} hrefFor={hrefFor} />}
+        </div>}
         <SiteFooter page={page} hrefFor={hrefFor} />
       </body>
     </html>
@@ -164,10 +218,23 @@ function Document({ page, canonical, nav, hrefFor, stylePath }) {
 }
 
 export function renderPage(props) {
+  if (props.page.kind === 'legacy-redirect') {
+    const { redirect, localized } = props.page;
+    return '<!DOCTYPE html>\n' + renderToStaticMarkup(<html lang="en"><head>
+      <meta charSet="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+      <title>Page moved</title><meta name="robots" content="noindex" />
+      <noscript><meta httpEquiv="refresh" content={`0; url=${redirect}`} /></noscript>
+      <script type="module" src="/_react-preview/legacy-redirect-client.mjs" />
+    </head><body><main><h1>Page moved</h1><a href={redirect}>Continue to the new page</a>
+      {localized.length > 0 && <ul>{localized.map(([language, href]) => <li key={language}>
+        <a href={href} hrefLang={language}>{language}</a>
+      </li>)}</ul>}
+    </main></body></html>) + '\n';
+  }
   if (props.page.redirect) {
     const { redirect } = props.page;
     return '<!DOCTYPE html>\n' + renderToStaticMarkup(<html lang="en"><head>
-      <meta charSet="utf-8" /><title>Page moved</title>
+      <meta charSet="utf-8" /><title>Page moved</title><meta name="robots" content="noindex" />
       <meta httpEquiv="refresh" content={`0; url=${redirect}`} />
     </head><body><main><h1>Page moved</h1><a href={redirect}>Continue to the new page</a></main></body></html>) + '\n';
   }

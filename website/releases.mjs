@@ -45,7 +45,7 @@ export async function loadWarChecksum(version, { cacheDir, request = fetch } = {
   return checksum;
 }
 
-function compareVersions(left, right) {
+export function compareVersions(left, right) {
   const a = String(left).split('.').map(Number);
   const b = String(right).split('.').map(Number);
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
@@ -272,5 +272,5 @@ export async function loadReleases(contentDir, _legacyOrigin, assets, { checksum
   }
   assets.add('images/windows/protected-your-pc-1.png');
   assets.add('images/windows/protected-your-pc-2.png');
-  return { pages, files };
+  return { pages, files, stableVersion: byLine.lts.version, ltsEntries: byLine.lts.entries };
 }

@@ -1,4 +1,4 @@
-= Staged Jenkins LTS documentation
+= Jenkins LTS documentation build
 
 Run from a full checkout with the repository's Node.js, Git, and `tar` available.
 This build's only direct npm dependencies are `@antora/site-generator@3.1.15` and `yaml@2.9.1`.
@@ -20,9 +20,29 @@ The separately pinned `releaseSource` supplies the tracked changelog and publish
 After updating `releaseSource` and the ten candidates, run the pin check and verify that the proposed snapshots build; the pin check alone does not establish content suitability.
 
 * `doc/lts/routes.json`: `latest`, `retiredLines` (known non-active 2.x baselines, newest first), and `lines[]` with canonical routes keyed relative to the version root (`""` is the overview).
-* `doc/lts/redirects.json`: `redirects` are also emitted as HTML in the staged tree. `legacyCandidates` are advisory only. In particular, shared `/doc/upgrade-guide/` routes remain Awestruct-owned.
+* `doc/lts/redirects.json`: every listed redirect is also emitted as HTML in the staged tree.
+  Known unversioned Handbook and tutorial routes come from the current sources and latest LTS snapshot. They point to the corresponding latest LTS page, its replacement if the snapshot has an alias, or the latest LTS overview.
+  The combined preview serves these same entries as HTTP redirects.
+  The shared `/doc/upgrade-guide/` routes are built by React in the combined preview, not by Antora.
 
-The smoke test verifies staged artifacts, not parity with Awestruct.
-Before a production switch, compare against the Awestruct route inventory and review rendered content, preserved fragments, internal links, downloads, and mobile navigation.
 Asciidoctor warnings are hidden by default; other Antora diagnostics are unchanged. Use `SHOW_ASCIIDOCTOR_WARNINGS=1 node antora/build.mjs --output-dir build/antora` to review content warnings, including legacy heading-level differences.
-The staged build does not change production or enable any legacy redirects.
+
+== Routing on a static host
+
+`make generate` writes the site to `build/_site/` and the matching `lts-aliases.http`, `lts-aliases.server`, and `blog-tag-aliases.server` files to `build/rendered/nginx/`.
+The LTS rules come from `doc/lts/routes.json`; the blog rules cover historical mixed-case tags. The preview uses the same policies.
+For nginx, install the generated files in `/etc/nginx/jenkins-lts/` when using `docker/default.conf`, or include the `.http` file at HTTP scope and the `.server` files inside the site server block, before other rewrites.
+Keep the config outside the web root, run `nginx -t`, and activate the rules together with the matching site artifact.
+
+Known retired lines point to the matching page in the latest LTS (or its overview). Active `.x` and released patch aliases behave the same way within their own line.
+The rules run before file lookup, so stale files cannot shadow these redirects; unknown version paths return 404. Query strings are forwarded, and the redirect lets the browser retain an incoming fragment.
+Static files alone do not implement all compatibility redirects. GitHub publication automation should configure equivalent routes if the origin does not use the supplied nginx rules.
+
+== Building a release candidate or container
+
+Run `make release-candidate` from a full Git checkout to build and verify the indexable site.
+The nginx configuration is in `build/release-candidate/nginx/`, separate from the site.
+For containers use `make docker_build`; it verifies the pins, exports the required Git trees, and passes them as a separate BuildKit context.
+The Dockerfile does not copy `.git`. A plain `docker build .` does not supply the `lts-snapshots` context.
+
+Publish the static artifact and matching routing configuration together. Verify retired, patch, and tag redirects, custom 404 status, and query handling after publication.

@@ -4,6 +4,7 @@ import asciidoctor from '@asciidoctor/core';
 import { parseFragment, serialize } from 'parse5';
 import { parse } from 'yaml';
 import { hideWarnings } from '../scripts/asciidoctor-warnings.mjs';
+import { projectOutline } from './project-sidebar.mjs';
 
 export const productionOrigin = 'https://www.jenkins.io';
 const tour = [
@@ -26,12 +27,13 @@ export function splitFrontmatter(text, source) {
   return { metadata, body: match[2] };
 }
 
-export function linkTo(href, route, legacyOrigin) {
+export function linkTo(href, route, legacyOrigin, localRoutes = routes) {
   if (/^(?:#|\?|\/\/|[a-z][a-z\d+.-]*:)/i.test(href)) return href;
   const url = new URL(href, productionOrigin + route);
   const pathname = url.pathname.replace(/\/{2,}/g, '/').replace(/\/index\.html$/, '/');
   const canonical = pathname.endsWith('/') ? pathname : `${pathname}/`;
-  const destination = routes.has(canonical) ? canonical : pathname.startsWith('/blog/') ? pathname : legacyOrigin + pathname;
+  const destination = (routes.has(canonical) || localRoutes.has(canonical)) ? canonical
+    : pathname.startsWith('/blog/') ? pathname : legacyOrigin + pathname;
   return destination + url.search + url.hash;
 }
 
@@ -40,13 +42,17 @@ const shellAssets = [
   'images/logo-title-opengraph.png', 'favicon.ico',
 ];
 
-export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {} } = {}) {
+export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {}, localRoutes, pluginLinks, transform, outline = false } = {}) {
   // Replace the Awestruct-only feedback include with a separate, static React component.
   const feedback = /^\s*'''\n\+\+\+\+\ninclude::_partials\/_feedback-footer\.html\[\]\n\+\+\+\+\s*$/m;
   const hasFeedback = feedback.test(body);
-  const source = body.replace(feedback, '')
+  let source = body.replace(feedback, '')
     .replace(/^\[pipeline\](?=\n-{4,}\n)/gm, '[source,groovy]');
   if (/^include::/m.test(source)) throw new Error(`Unsupported include in ${route}`);
+  if (pluginLinks) {
+    source = source.replace(/(?<![\w\\-])plugin:([\w.-]+)\[((?:\\.|[^\]])*)\]/g,
+      (_, id, label) => `link:https://plugins.jenkins.io/${id}/[${label || id}]`);
+  }
   const options = {
     safe: 'secure',
     attributes: {
@@ -63,9 +69,13 @@ export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes =
     },
   };
   const restoreLogger = process.env.SHOW_ASCIIDOCTOR_WARNINGS === '1' ? undefined : hideWarnings(asciidoc);
-  let html;
+  let html, sectionOutline;
   try {
-    html = asciidoc.convert(source, options);
+    if (outline) {
+      const document = asciidoc.load(source, options);
+      html = document.convert();
+      sectionOutline = document.getConverter().convert(document, 'outline');
+    } else html = asciidoc.convert(source, options);
   } finally {
     restoreLogger?.();
   }
@@ -73,7 +83,7 @@ export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes =
   function rewrite(node) {
     const attr = (name) => node.attrs?.find((item) => item.name === name);
     if (node.tagName === 'a' && attr('href')) {
-      attr('href').value = linkTo(attr('href').value, route, legacyOrigin);
+      attr('href').value = linkTo(attr('href').value, route, legacyOrigin, localRoutes);
       if (attr('class')?.value.split(/\s+/).includes('anchor')) {
         node.attrs.push({ name: 'aria-label', value: 'Permalink to this section' });
       }
@@ -85,7 +95,7 @@ export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes =
         const path = decodeURIComponent(url.pathname.slice(1));
         if (!assets || route.startsWith('/blog/')) {
           src.value = linkTo(src.value, route, legacyOrigin);
-        } else if (!/^(?:images|doc\/book\/resources|projects?|security|download)\//.test(path) || path.split(/[\\/]/).some((part) => part === '..')) {
+        } else if (!/^(?:images|doc\/(?:book\/resources|developer\/security\/resources)|projects?|security|download)\//.test(path) || path.split(/[\\/]/).some((part) => part === '..')) {
           throw new Error(`Unsupported local image in ${route}: ${src.value}`);
         } else {
           assets.add(path);
@@ -99,7 +109,8 @@ export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes =
     for (const child of node.childNodes ?? []) rewrite(child);
   }
   rewrite(fragment);
-  return { html: serialize(fragment), hasFeedback };
+  transform?.(fragment);
+  return { html: serialize(fragment), hasFeedback, ...(outline && { outline: projectOutline(sectionOutline, fragment) }) };
 }
 
 export async function loadPages(contentDir, legacyOrigin) {
