@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "Jenkins + OpenChoreo: Adopt a modern Internal Developer Platform (IDP) Without Replacing Your CI System"
+title: "Jenkins + OpenRiti: Adopt a modern Internal Developer Platform (IDP) Without Replacing Your CI System"
 tags:
 - pipeline
 - kubernetes
@@ -9,10 +9,12 @@ tags:
 authors:
 - krisstern
 - kaviththiranga
-description: "OpenChoreo's external CI integration lets teams keep their Jenkins pipelines, plugin ecosystem, and institutional knowledge, while layering on environment management, self-service workflows, multi-cluster deployment, and observability."
+description: "OpenRiti's external CI integration lets teams keep their Jenkins pipelines, plugin ecosystem, and institutional knowledge, while layering on environment management, self-service workflows, multi-cluster deployment, and observability."
 opengraph:
   image: /images/post-images/2026/09/from-jenkins-build-to-production.png
 ---
+
+NOTE: In December 2026, OpenChoreo was renamed to OpenRiti. This post now uses the new name. Commands, hostnames, and IDs that still contain `openchoreo` are unchanged and work as shown.
 
 Your Jenkins setup represents a decade of institutional knowledge: countless custom pipelines, shared libraries, and specialized build agents.
 Yet when platform engineering enters the conversation, most IDP demos ignore this investment entirely.
@@ -21,8 +23,8 @@ It lays out a different path: add one stage to your pipeline, and keep everythin
 
 The most common misconception about platform engineering is that adopting an IDP means throwing away your CI tooling.
 It doesn’t have to.
-Here is where OpenChoreo can help with your workflow without altering your CI habits.
-OpenChoreo's external CI integration lets teams keep their Jenkins pipelines, plugin ecosystem, and institutional knowledge, while layering on environment management, self-service workflows, multi-cluster deployment, and observability – all via a single API call at the end of the build stage.
+Here is where OpenRiti can help with your workflow without altering your CI habits.
+OpenRiti's external CI integration lets teams keep their Jenkins pipelines, plugin ecosystem, and institutional knowledge, while layering on environment management, self-service workflows, multi-cluster deployment, and observability – all via a single API call at the end of the build stage.
 
 == The Argument
 
@@ -57,7 +59,7 @@ One artifact reference crosses the boundary.
 That is the whole contract.
 
 .From Jenkins build to Production
-image::/images/post-images/2026/09/from-jenkins-build-to-production.png[alt="The Jenkins pipeline builds and tests, pushes the image to a container registry, and registers or updates a Workload in the OpenChoreo control plane. OpenChoreo auto deploys it to Development, and it is then promoted to Staging and Production."]
+image::/images/post-images/2026/09/from-jenkins-build-to-production.png[alt="The Jenkins pipeline builds and tests, pushes the image to a container registry, and registers or updates a Workload in the OpenRiti control plane. OpenRiti auto deploys it to Development, and it is then promoted to Staging and Production."]
 
 [cols="1,1",options="header"]
 |===
@@ -85,19 +87,19 @@ Keep them separate, and it never has to be one.
 
 == The stage you need to add
 
-link:https://openchoreo.dev/[OpenChoreo] is an open-source internal developer platform that runs on Kubernetes.
+link:https://openriti.dev/[OpenRiti] is an open-source internal developer platform that runs on Kubernetes.
 It owns the right-hand column of the table above: environments and promotion, per-environment configuration and secrets, multi-cluster placement, and a self-service portal with runtime observability, a layer your platform team operates over your clusters.
 The unit it deploys is a Workload: a small record naming a component and the image that should run for it.
 Registering that Workload from your pipeline is the entire integration, and the pattern applies to any platform with a similar API.
 
 If your pipeline already builds and pushes an image, the diff is small: get a token, then register the workload.
-Here’s what that looks like with OpenChoreo as the platform.
+Here’s what that looks like with OpenRiti as the platform.
 
 === One-time setup
 
 On the platform side, create a service account – an OAuth2 client with the `client_credentials` grant, scoped so it can only register workloads.
 
-If you are following the link:https://openchoreo.dev/docs/getting-started/quick-start-guide/[quick start], that account already exists. The installer registers a *Workload Publisher* client in the bundled Thunder identity provider and binds it to a `workload-publisher` role. The defaults are:
+If you are following the link:https://openriti.dev/docs/getting-started/quick-start-guide/[quick start], that account already exists. The installer registers a *Workload Publisher* client in the bundled Thunder identity provider and binds it to a `workload-publisher` role. The defaults are:
 
 [cols="1,1",options="header"]
 |===
@@ -107,7 +109,7 @@ If you are following the link:https://openchoreo.dev/docs/getting-started/quick-
 |Thunder token endpoint
 |`http://thunder.openchoreo.localhost:8080/oauth2/token`
 
-|OpenChoreo API
+|OpenRiti API
 |`http://api.openchoreo.localhost:8080`
 
 |Client ID
@@ -127,28 +129,28 @@ curl -X POST "http://thunder.openchoreo.localhost:8080/oauth2/token" \
   --data-urlencode "client_secret=openchoreo-workload-publisher-secret"
 ----
 
-This is a shared development credential — it is the same account OpenChoreo's own in-cluster build workflow authenticates as — so it is fine for a local trial and nothing more. For anything shared, create your own client in the Thunder console (`http://thunder.openchoreo.localhost:8080/console`, `admin` / `admin`) as a *Backend Service* application, then bind it to a role with a `ClusterAuthzRoleBinding`: the shipped binding matches the default client's `sub` claim, so a new client inherits nothing. The link:https://openchoreo.dev/docs/platform-engineer-guide/workflows/workflow-workload-configuration/[Workload Publishing Credentials] guide covers that setup, and link:https://openchoreo.dev/docs/platform-engineer-guide/authorization/[Authorization] lists the shipped roles and bindings.
+This is a shared development credential — it is the same account OpenRiti's own in-cluster build workflow authenticates as — so it is fine for a local trial and nothing more. For anything shared, create your own client in the Thunder console (`http://thunder.openchoreo.localhost:8080/console`, `admin` / `admin`) as a *Backend Service* application, then bind it to a role with a `ClusterAuthzRoleBinding`: the shipped binding matches the default client's `sub` claim, so a new client inherits nothing. The link:https://openriti.dev/docs/platform-engineer-guide/workflows/workflow-workload-configuration/[Workload Publishing Credentials] guide covers that setup, and link:https://openriti.dev/docs/platform-engineer-guide/authorization/[Authorization] lists the shipped roles and bindings.
 
 Then store three values as ordinary Jenkins credentials:
 
 * `workflows-credentials` — the client ID and secret
-* `thunder-url` — the token endpoint of the identity provider (Thunder ships with OpenChoreo, but any OAuth2 IDP works)
+* `thunder-url` — the token endpoint of the identity provider (Thunder ships with OpenRiti, but any OAuth2 IDP works)
 * `openchoreo-api-url` — the platform API URL
 
-The link:https://openchoreo.dev/docs/platform-engineer-guide/workflows/external-ci/[external-CI docs] cover this step by step; we'll walk through the complete setup in the next post in this series.
+The link:https://openriti.dev/docs/platform-engineer-guide/workflows/external-ci/[external-CI docs] cover this step by step; we'll walk through the complete setup in the next post in this series.
 
 Worth knowing before you file the security review: the service account’s `workload-publisher` role grants exactly `workload:create`, `workload:update`, `workload:view`, `workflowrun:view`, and `workflowrun:update` and nothing else.
-The two `workflowrun` actions are there for OpenChoreo's built-in build workflow, which annotates its own run - an external pipeline never needs them, so a dedicated client can be bound to a workload-only role.
+The two `workflowrun` actions are there for OpenRiti's built-in build workflow, which annotates its own run - an external pipeline never needs them, so a dedicated client can be bound to a workload-only role.
 If the Jenkins credential ever leaks, the blast radius is "can register an image for this component’s workload".
 It cannot promote anything, touch environment configuration, or reach the clusters.
 We verified this the direct way: the same token that had just registered our workload got an HTTP 403 when it tried to create a staging release binding.
 
-The stage below isn’t pseudocode: it ran on a real Jenkins (2.541.1) against a live OpenChoreo cluster, twice in a row, so the second build exercises the update path.
+The stage below isn’t pseudocode: it ran on a real Jenkins (2.541.1) against a live OpenRiti cluster, twice in a row, so the second build exercises the update path.
 `NAMESPACE`, `PROJECT`, `COMPONENT`, and `IMAGE` come from the surrounding pipeline; the credentials are standard Jenkins credentials.
 
 [source,groovy]
 ----
-stage('Register workload with OpenChoreo') {
+stage('Register workload with OpenRiti') {
     steps {
         withCredentials([
             usernamePassword(
@@ -210,9 +212,9 @@ EOF
 }
 ----
 
-=== Using the OpenChoreo CLI
+=== Using the OpenRiti CLI
 
-Alternatively, the OpenChoreo CLI (`occ`) completes registration in five commands.
+Alternatively, the OpenRiti CLI (`occ`) completes registration in five commands.
 `occ apply` checks whether the workload exists and creates or updates it, so the 409 fallback disappears; API errors come back as readable messages with a non-zero exit code, so no `jq` is needed; and the CLI reads its credentials from environment variables and never prints the token, so the `set +x` guard is unnecessary.
 This sequence was verified on the same Jenkins instance:
 
@@ -240,8 +242,8 @@ The point is that Jenkins already has the distribution mechanism for this, and i
 
 The exact image Jenkins built, promoted unchanged through development → staging → production.
 
-.Component Deployment View in OpenChoreo Backstage Portal.
-image::/images/post-images/2026/09/openchoreo-component-deployment-view.png[alt="The Deploy tab of the OpenChoreo Backstage portal showing the jenkins-greeter component active in Development, Staging, and Production, each marked as promoted."]
+.Component Deployment View in OpenRiti Backstage Portal.
+image::/images/post-images/2026/09/openchoreo-component-deployment-view.png[alt="The Deploy tab of the OpenRiti Backstage portal showing the jenkins-greeter component active in Development, Staging, and Production, each marked as promoted."]
 
 Promotion becomes a platform-level operation rather than a pipeline stage.
 Engineers or release managers promote components through the UI portal or via a single CLI command:
@@ -265,11 +267,11 @@ The migration is incremental by design: one component, one extra stage, one pipe
 Nothing about it is a cutover.
 By decoupling the build from the deployment, you gain the benefits of a modern platform without the friction of a forced migration, proving that progress can be achieved through evolution rather than revolution.
 
-If you want to try this yourself, the link:https://openchoreo.dev/docs/getting-started/quick-start-guide/[OpenChoreo quick start] gives you a local cluster with the three environments used above.
+If you want to try this yourself, the link:https://openriti.dev/docs/getting-started/quick-start-guide/[OpenRiti quick start] gives you a local cluster with the three environments used above.
 In the next post in this series, we will walk through the complete setup end to end — the service account, the credentials, the component, and surfacing Jenkins build status inside the portal.
 
 Links:
 
-OpenChoreo Repository: https://github.com/openchoreo/openchoreo
+OpenRiti Repository: https://github.com/openchoreo/openchoreo
 
-OpenChoreo external-CI integration docs: https://openchoreo.dev/docs/platform-engineer-guide/workflows/external-ci
+OpenRiti external-CI integration docs: https://openriti.dev/docs/platform-engineer-guide/workflows/external-ci
