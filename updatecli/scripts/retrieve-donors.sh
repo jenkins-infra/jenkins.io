@@ -2,36 +2,38 @@
 
 set -euo pipefail
 
-# This script retrieves transaction data for a specific project from the LFX Crowdfunding API.
-# The project is identified by its ID in the API request URL.
-# The retrieved data is in JSON format and is saved to a temporary file.
-# The script validates the response and filters the JSON data to select certain fields and remove others.
+# This script retrieves donation transaction data for Jenkins from the LFX Crowdfunding API.
+# It paginates through results, validates each response, and keeps only public donor fields.
 
-transactions_file="$(mktemp)"
-trap 'rm -f "$transactions_file"' EXIT
+page_file="$(mktemp)"
+all_donations_file="$(mktemp)"
+merged_file="$(mktemp)"
+trap 'rm -f "$page_file" "$all_donations_file" "$merged_file"' EXIT
 
-# Send a GET request to the LFX Crowdfunding API to retrieve transaction data for a specific project.
-curl --silent --show-error --fail --compressed \
-  'https://api.crowdfunding.lfx.linuxfoundation.org/v1/projects/bce45251-1ff4-4131-9699-0a0017b31495/transactions' \
-  -H 'User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:126.0) Gecko/20100101 Firefox/126.0' \
-  -H 'Accept: application/json, text/plain, */*' \
-  -H 'Accept-Language: en-US,en;q=0.5' \
-  -H 'Origin: https://crowdfunding.lfx.linuxfoundation.org' \
-  -H 'Connection: keep-alive' \
-  -H 'Sec-Fetch-Dest: empty' \
-  -H 'Sec-Fetch-Mode: cors' \
-  -H 'Sec-Fetch-Site: same-site' \
-  -H 'Pragma: no-cache' \
-  -H 'Cache-Control: no-cache' \
-  -H 'TE: trailers' \
-  -o "$transactions_file"
+printf '[]\n' > "$all_donations_file"
 
-# Validate that the response is valid JSON containing an entries array before filtering.
-jq -e '.entries | type == "array"' "$transactions_file" >/dev/null
+limit=100
+offset=0
 
-# Process the JSON data to select certain fields and remove others.
-# The jq command is used to filter the JSON data.
-# The filter selects entries where the 'type' field is not 'expense'.
-# If the 'organizationId' field of the 'organization' object is empty, the 'organization' object is removed.
-# The 'merchantName', 'amountInCents', 'feesMerchantInCents', 'feesPlatformInCents', 'creditInCents', 'runningBalanceInCents', 'deltaInCents', 'submitterName', and 'description' fields are removed.
-jq -c '[.entries[] | select(.type != "expense") | if .organization.organizationId == "" then del(.organization) else . end | del(.merchantName, .amountInCents, .feesMerchantInCents, .feesPlatformInCents, .creditInCents, .runningBalanceInCents, .deltaInCents, .submitterName, .description)]' "$transactions_file"
+while :; do
+  curl --silent --show-error --fail --compressed \
+    "https://crowdfunding.linuxfoundation.org/api/initiatives/jenkins/transactions?type=donations&limit=${limit}&offset=${offset}" \
+    -o "$page_file"
+
+  # Validate that the response is valid JSON containing a data array and numeric totalCount.
+  jq -e '(.data | type == "array") and (.totalCount | type == "number")' "$page_file" >/dev/null
+
+  jq -s '.[0] + [.[1].data[] | {id, type, donorName, donorLogoUrl, donorType, date}]' \
+    "$all_donations_file" "$page_file" > "$merged_file"
+  mv "$merged_file" "$all_donations_file"
+
+  total_count="$(jq -r '.totalCount' "$page_file")"
+  page_count="$(jq -r '.data | length' "$page_file")"
+
+  offset=$((offset + page_count))
+  if [ "$page_count" -eq 0 ] || [ "$offset" -ge "$total_count" ]; then
+    break
+  fi
+done
+
+jq -c '.' "$all_donations_file"
