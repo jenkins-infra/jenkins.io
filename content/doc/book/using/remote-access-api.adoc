@@ -12,8 +12,8 @@ Currently, it provides data in three flavors:
 . JSON
 . Python-compatible JSON variant
 
-JSONP is not available when security is enabled.
-Requests with a `jsonp` query parameter are rejected unless a plugin explicitly allows them.
+On secured controllers, Jenkins rejects JSONP requests by default.
+Core permits JSONP when security is disabled, and a `SecureRequester` extension can permit it on a secured controller.
 
 Remote access API is offered in a REST-like style.
 That is, there is no single entry point for all features,
@@ -91,8 +91,9 @@ See link:/doc/book/system-administration/authenticating-scripted-clients/[Authen
 [[RemoteaccessAPI-CSRFProtection]]
 == CSRF Protection
 
-`POST` requests authenticated with an API token do not need a CSRF crumb.
-Requests authenticated with a username and password need a crumb and the session cookie from the request that obtained the crumb.
+When CSRF protection is enabled, `POST` requests generally require a crumb.
+For scripted clients authenticated with both a username and password, send the crumb and session cookie from the crumb request with each `POST` request.
+Requests authenticated with an API token are exempt from such CSRF protection, and any `GET` requests do not need a crumb at all.
 Use an API token for scripted clients whenever possible.
 See link:/doc/book/security/csrf-protection/#working-with-scripted-clients[CSRF Protection] for more details.
 
@@ -124,11 +125,12 @@ where XML manipulation is tedious (such as shell script.)
 For example, `+JENKINS_URL/job/JOB_NAME/api/xml?xpath=/*/displayName+` returns the `displayName` element of the job.
 
 If the expression matches more than one node, add the `wrapper` query parameter to wrap the results in an element with that name.
-Without it, the request fails.
+Without it, the request would fail.
 For example, `+JENKINS_URL/api/xml?xpath=/*/job/name&wrapper=names+` returns the names of all top-level jobs.
 
-When security is enabled, XPath expressions that return plain text, such as `text()` or `count()`, are rejected.
-Select elements instead. +
+On secured controllers, the default `SecureRequester` rejects unwrapped XPath results that return plain text(s), such as `text()` or `count()`.
+To return a text-node selection inside an XML element, use the `wrapper` parameter; for example, as in `+JENKINS_URL/job/JOB_NAME/api/xml?xpath=/*/displayName/text()&wrapper=name+`.
+A `SecureRequester` extension permits primitive XPath results directly; please note that the core's default setting permits them when security is disabled.
 See `+.../api/+` on your Jenkins server for more up-to-date details.
 
 [[RemoteaccessAPI-XPathexclusion]]
@@ -165,7 +167,7 @@ this works in such a way that the data returned by a bigger depth value
 includes all the data returned by smaller depth value.
 
 Large depth values can return a lot of data and put load on the controller.
-Prefer the <<RemoteaccessAPI-Treeselection,`tree` parameter>> to request only the fields you need.
+To request only the fields you need, use the <<RemoteaccessAPI-Treeselection,`tree` parameter>>.
 
 See `+.../api/+` on your Jenkins server for more up-to-date details.
 
@@ -178,7 +180,7 @@ https://pypi.org/project/api4jenkins/[api4jenkins],
 https://pypi.org/project/aiojenkins/[aiojenkins] are
 object-oriented Python wrappers for the Jenkins remote access API which aim to
 provide a more conventionally pythonic way of controlling a Jenkins server.
-They provide higher-level APIs containing a number of convenience functions.
+They provide higher-level APIs containing some useful convenience functions.
 For example, JenkinsAPI offers:
 
 * Query the test-results of a completed build
