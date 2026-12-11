@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24.23.0 AS builder
+FROM node:24.24.0 AS builder
 ENV USE_LOCAL_NODE=true
 WORKDIR /usr/src/jenkinsio
 COPY package.json package-lock.json ./
