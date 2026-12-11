@@ -1,4 +1,10 @@
+require 'uri'
+
 class Validator
+  DOMAIN_LABEL = '[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?'
+  DOMAIN_REGEXP = /\A#{DOMAIN_LABEL}(?:\.#{DOMAIN_LABEL})+\z/
+  BLUESKY_HANDLE_REGEXP = /\A@?#{DOMAIN_LABEL}(?:\.#{DOMAIN_LABEL})*\z/
+  MASTODON_HANDLE_REGEXP = /\A@?[a-zA-Z0-9_]+(?:[.-][a-zA-Z0-9_]+)*@#{DOMAIN_LABEL}(?:\.#{DOMAIN_LABEL})+\z/
   def execute(site)
     @warnings = 0
     layouts = []
@@ -20,8 +26,8 @@ class Validator
       check_format(author.github, valid_nickname)
       check_format(author.linkedin, valid_nickname)
       check_format(author.blog, /https?:\/\/.*/)
-      check_format(author.bluesky, /\A(@?[a-zA-Z0-9_.-]+|https?:\/\/.+)\z/)
-      check_format(author.mastodon, /\A(https?:\/\/.+|@?[a-zA-Z0-9_.-]+@[a-zA-Z0-9_.-]+)\z/)
+      check_social_handle_or_url(author.bluesky, BLUESKY_HANDLE_REGEXP)
+      check_social_handle_or_url(author.mastodon, MASTODON_HANDLE_REGEXP)
     end
 
     github_groups = site.authors.values.group_by {|x| x.github}
@@ -74,6 +80,27 @@ class Validator
     if value and !value.match(regexp)
       warning "Invalid attribute value #{value}"
     end
+  end
+
+  def check_social_handle_or_url(value, handle_regexp)
+    return unless value
+
+    valid = if value.is_a?(String) && value.start_with?('http://', 'https://')
+      valid_http_url?(value)
+    elsif value.is_a?(String)
+      value.match?(handle_regexp)
+    else
+      false
+    end
+
+    warning "Invalid attribute value #{value}" unless valid
+  end
+
+  def valid_http_url?(value)
+    uri = URI.parse(value)
+    uri.is_a?(URI::HTTP) && uri.host&.match?(DOMAIN_REGEXP)
+  rescue URI::InvalidURIError
+    false
   end
 
   def check_file(path, context)
