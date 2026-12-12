@@ -1,0 +1,110 @@
+---
+layout: section
+title: Parameterized Builds
+---
+ifdef::backend-html5[]
+:description:
+:author:
+:sectanchors:
+:toc:
+:hide-uri-scheme:
+endif::[]
+
+= Parameterized Builds
+
+////
+Pages to mark as deprecated by this document:
+
+https://wiki.jenkins.io/display/JENKINS/Parameterized+Build
+////
+
+A parameterized project asks for one or more values when a build starts, and its build steps read those values.
+Two typical uses:
+
+* A test project accepts a distribution bundle as a zip file, so developers can build locally and submit the result to Jenkins for testing.
+* The full test suite takes too long to run every time, so a string parameter selects which part of it to run.
+
+This page covers freestyle and other classic project types.
+For Pipeline projects, see <<pipeline>>.
+
+== Defining parameters
+
+. Open the project and select *Configure*.
+. In the *General* section, check *This project is parameterized*.
+. Select *Add Parameter* and choose a parameter type.
+. Fill in the *Name* of the parameter and, depending on the type, its default value and description.
+. Repeat for each parameter the build needs, then *Save*.
+
+Each parameter needs a unique name.
+Once the project is parameterized, its *Build Now* link becomes *Build with Parameters*, which shows a form with a field for each parameter.
+Fields left alone keep their default value.
+
+Jenkins provides these parameter types:
+
+* *String Parameter* and *Multi-line String Parameter* for free text
+* *Boolean Parameter* for a checkbox, passed to the build as `true` or `false`
+* *Choice Parameter* for a value picked from a fixed list
+* *Password Parameter* for a secret value that Jenkins masks in the form
+* *File Parameter* for a file uploaded when the build starts
+* *Run Parameter* for a reference to a build of another project
+
+Plugins add more types, for example the *Credentials Parameter* from the plugin:credentials[Credentials plugin].
+Plugin developers can create their own types by extending link:https://javadoc.jenkins.io/hudson/model/ParameterDefinition.html[`ParameterDefinition`].
+
+== Using parameter values
+
+When the build starts, Jenkins exports the value of each built-in parameter type as an environment variable with the same name as the parameter.
+Parameter types added by plugins decide for themselves whether they set environment variables, so check the plugin documentation for those.
+Build steps read them like any other environment variable:
+
+* Shell scripts use `$BAR` or `${BAR}`, Windows batch scripts use `%BAR%`.
+* The Ant build step can pass a value as a property, for example `my.prop=${env.BAR}` in its *Properties* field.
+* The *Invoke top-level Maven targets* build step can do the same with `someProperty=$BAR` in its *Properties* field.
+
+Other build steps and publishers accept `${BAR}` in some of their fields.
+Whether a field is expanded depends on the plugin that provides it, so check the plugin documentation when a value comes through literally.
+
+For a string parameter named `BAR` and a build started with the value `bat`, an *Execute shell* step with `echo "the value of bar is $BAR"` prints:
+
+[source]
+----
++ echo 'the value of bar is bat'
+the value of bar is bat
+----
+
+Some types add more than one variable:
+
+* A *File Parameter* uses its *File location* field as the path, relative to the workspace, where Jenkins copies the uploaded file at the start of the build.
+For example, a *File location* of `upload/dist.zip` puts the file at `upload/dist.zip` in the workspace.
+* A *Run Parameter* named `UPSTREAM` also sets `UPSTREAM_JOBNAME`, `UPSTREAM_NUMBER`, `UPSTREAM_NAME` and `UPSTREAM_RESULT`, while `UPSTREAM` itself holds the URL of the selected build.
+
+Parameter values come from whoever starts the build.
+Read link:/doc/book/security/environment-variables/[Handling Environment Variables] before passing them to scripts.
+
+== Starting a build with parameters
+
+A build can be started without the web form by sending a POST request to `JENKINS_URL/job/JOB_NAME/buildWithParameters` with the values as query or form parameters, for example `JENKINS_URL/job/JOB_NAME/buildWithParameters?MESSAGE=hello`.
+The link:/doc/book/using/remote-access-api/#RemoteaccessAPI-Submittingjobs[Remote Access API] page shows how to authenticate the request with `curl` and how to upload a file parameter.
+
+Keep these points in mind:
+
+* Parameter names are case sensitive.
+If the project defines `Message`, a request that sends `message=yo` is ignored for that parameter and the build uses the default value.
+* URL-escape every value, and quote the whole URL when running the command from a shell.
+* Add `delay=0sec` to start the build right away instead of waiting for the quiet period.
+* A Run Parameter value has the form `jobname#buildNumber`.
+Escape `#` as `%23`, so build 99 of `foo-job` is passed as `MyRunParam=foo-job%2399`.
+* With *Trigger builds remotely (e.g., from scripts)* enabled in the *Triggers* section, the request can carry the configured authentication token instead of user credentials: `JENKINS_URL/job/JOB_NAME/buildWithParameters?token=TOKEN&MESSAGE=hello`.
+
+== Builds started by triggers
+
+A build started automatically, for example by SCM polling, a timer, or an upstream project, uses the default value of each parameter.
+Plugins such as plugin:parameterized-trigger[Parameterized Trigger] can pass other values to downstream builds.
+
+While a parameterized build waits in the queue, starting another build of the same project only adds a new queue item if the parameter values differ, or if *Execute concurrent builds if necessary* is enabled.
+
+[#pipeline]
+== Parameters in Pipeline
+
+Pipeline projects define their parameters with the `parameters` directive in Declarative Pipeline or the `properties` step in Scripted Pipeline, and read them through the `params` object.
+See link:/doc/book/pipeline/syntax/#parameters[Pipeline Syntax] and link:/doc/book/pipeline/jenkinsfile/#handling-parameters[Handling parameters] for examples.
