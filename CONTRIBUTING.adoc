@@ -77,7 +77,8 @@ When they are ready, you will push your changes to your fork and submit a PR fro
 
 This project uses GNU/Make and Docker to generate the fully static link:https://jenkins.io[jenkins.io] website.
 If you need to install Docker, utilize the instructions for link:https://docs.docker.com/engine/install/[Docker Engine] or link:https://docs.docker.com/desktop/[Docker Desktop] depending on your environment.
-The key tool to convert source code into the site is the link:https://github.com/awestruct/awestruct[Awestruct] static site generator, which is downloaded automatically as part of the build process.
+Antora renders the versioned LTS documentation, and React with Vite renders the rest of the static site.
+Both renderers use Asciidoctor for AsciiDoc content. Node.js also fetches and prepares external build inputs.
 
 Ensure that GNU Make, Curl, and Docker are available on your machine.
 
@@ -87,7 +88,8 @@ If you do not have Docker installed, refer to the official installation guides:
 
 * https://docs.docker.com/get-docker/
 
-Ensure that Docker is running before executing any build commands.
+Ensure that Docker is running before executing any build commands, or use the pinned local Node.js runtime with `USE_LOCAL_NODE=true`.
+Use a full Git checkout so Antora can read the pinned LTS snapshots. For a shallow checkout, run `git fetch --unshallow`.
 
 Additionally, verify that the required tools are available in your system:
 
@@ -111,8 +113,7 @@ https://docs.docker.com/engine/storage/bind-mounts/#considerations-and-constrain
 
 Docker must be version 17.04 or greater.
 
-NOTE: This project requires specific Ruby and Node.js versions as specified in `.ruby-version` and `.node-version` files respectively.
-These versions are automatically managed by Updatecli and kept in sync with the CI environment.
+NOTE: The Node.js version in `.node-version` is managed by Updatecli and kept in sync with CI.
 
 [[make-targets]]
 === `make` Targets
@@ -123,14 +124,32 @@ You can run `make help` to see a list of all available targets.
 
 * *all* (default target) will run a full build of the site, including `prepare`, `generate`, and `archive`.
 This also downloads and regenerates external resources.
-* *clean* will remove all build output and dependencies in preparation for a full rebuild.
+* *clean* removes ignored build output and dependencies in preparation for a full rebuild.
 * *prepare* will download external dependencies and resources necessary to build the site.
 As an optimization to make iterating on content locally more pleasant, dependencies and resources are not downloaded again unless the `clean` target is called first.
 The exception is `all`, which downloads and regenerates external resources (but does not download dependencies because they are more bandwidth intensive).
-* *generate* will explicitly generate static website files.
-* *run* runs a live-reloading development server on link:http://localhost:4242/[localhost:4242].
-* *check* looks for typos.
+* *generate* builds `build/_site/` without archiving it.
+* *run* builds and serves a separate live-reloading preview on link:http://localhost:4242/[localhost:4242]. Use `PREVIEW_PORT` to change the port. Failed rebuilds leave the last successful preview available.
+  The preview reuses unchanged Antora LTS output and keeps React's server-side renderer warm between content edits.
+  Set `BUILD_TIMINGS=1` (for example, `BUILD_TIMINGS=1 make run`) to see phase timings for the initial build and rebuilds.
+* *site-check* builds and validates an isolated site in `build/staging/`. Use *site-preview* to serve it without live reload.
+* *check* checks hard-coded URLs, typos (with SARIF output), and filenames.
+* *check-broken-links* checks internal URLs in both renderers and writes `build/check-broken-links.txt`. Missing targets fail the command.
 Use *check* to examine the documentation for typos and spelling mistakes before you submit a PR.
+
+Existing generated output with the previous ownership filename is updated automatically on the next successful build.
+If the build refuses to replace an output directory because it cannot verify ownership, move that directory aside and rerun the command.
+
+`make archive` packages the site under `build/archives/`. Use `BUILD_DIR`, `OUTPUT_DIR`, and `VERSION` to override its location, source directory, and name.
+`make fetch` caches external inputs for downloads, Pipeline examples, and generated references. Use `make fetch-reset` to invalidate the cache.
+Use `SHOW_ASCIIDOCTOR_WARNINGS=1` with `make generate` or `make run` to show Asciidoctor warnings; errors and warnings from other tools are always visible.
+
+Open `/doc/lts/` for the ten pinned LTS lines and `/doc/` for the documentation landing page.
+Edit shared upgrade notes in `content/_data/upgrades/`; see link:antora/BUILD.adoc[the Antora build guide] for snapshot promotion and hosting rules.
+Versioned Handbook and tutorial pages come from the pinned Git revisions, so changes to their working-tree copies do not alter published snapshots.
+
+`make docker_build` and `make docker_run` serve the static site with nginx and the generated compatibility redirects.
+GitHub automation handles publication separately.
 
 == Editing content
 
@@ -259,6 +278,8 @@ Only the `name:` and `github:` sections are mandatory.
 You may also add an avatar image file for yourself in `content/images/avatars/` with the file named `yourgithubname.jpg`.
 You can use an image file with one of the following extensions: `.bmp`, `.gif`, `.ico`, `.jpg`, `.jpeg`, `.png`, `.svg`.
 The image should be square (e.g. 400x400 pixels) to render properly.
+SIG member lists and Google Season of Docs project teams use the display name and avatar from this contributor profile. If no image is provided, they show a default avatar.
+The link:/blog/authors/[blog contributor directory] lists published blog authors by post count and displays the social links from their contributor profiles.
 
 === Adding documentation
 
@@ -408,10 +429,8 @@ For example, the changelog for link:https://jenkins.io/changelog/#v2.396[Jenkins
 
 ==== Adding a Solution page
 
-Solution pages are somewhat *special* because they are generally not AsciiDoc files, but rather link:http://haml.info[Haml] templates.
-All the solution pages are located in the link:content/solutions[`content/solutions/`] directory hierarchy, with some data provided for the solution pages in link:content/_data/solutions[`content/_data/solutions/`].
-
-IMPORTANT: The naming of a solution page template (`pipeline.html.haml`) must match the data file in `content/_data/solutions`, e.g. `pipeline.yml`
+Create an AsciiDoc page in `content/solutions/<name>/index.adoc` with `layout: solution`.
+Add a matching `content/_data/solutions/<name>.yml` for related resources, plugins, and blog tags.
 
 New solution pages should help guide a reader to documentation and resources about a very specific topic, or use-case, on Jenkins.
 How specific/niche the solution pages should be requires a bit of judgement.
@@ -541,27 +560,26 @@ If working via a local clone, commit the change, push to a branch, and start a P
 
 === Adding a stand-alone page
 
-Encouraged formats:
+Use link:https://docs.asciidoctor.org/asciidoc/latest/syntax-quick-reference/[AsciiDoc] for authored content.
+Follow an existing page under `content/`. For a new top-level page, register its source in `website/authored-pages.mjs` and its route family in `website/build.mjs`.
+Use a descriptive lowercase filename. Custom page layouts are React components under `website/`.
+Pages that use the project layout (including SIG and outreach project pages) build their **On this page** sidebar from AsciiDoc section headings.
+Use the page's `tags` to filter **Recent Blog Posts**, or set `noblogs: true` to hide that list.
 
-* link:https://asciidoctor.org[Asciidoctor] for basic content creation.
-** link:https://asciidoctor.org/docs/asciidoc-syntax-quick-reference/[AsciiDoc syntax quick reference]
-* link:http://haml.info[Haml] for more advanced/custom page creation.
-** link:http://haml.info/docs/yardoc/file.REFERENCE.html[Haml syntax reference]
+=== Updating the Jenkins roadmap
 
-Adding a new page is as easy as adding a new file to the link:content/[`content/`] directory.
-Remember that the filename you choose *will be the URL of your page*, so ensure you have a *lowercase* and useful filename.
+Edit `content/_data/roadmap/roadmap.yml` to update the categories, initiative statuses, or filter labels on `/project/roadmap/`.
+Keep completed items that should no longer appear on the board in `content/_data/roadmap/archive.yml`.
 
-The link:content/index.html.haml[`content/index.html.haml`] page is one such example of a special-case, standalone page.
+=== Updating the download page
 
-==== Clean URLs
-
-To have a clean URL such as "https://jenkins.io/my-clean-url", you would need to create a directory with your content in it.
-Using the above example, I would create the directory `content/my-clean-url` and if I were creating an Asciidoc file, I would then create the file `content/my-clean-url/index.adoc`.
-(Advanced Haml users would create `content/my-clean-url/index.html.haml`).
+Keep the existing heading IDs on link:/download/[the download page] so inbound links with fragments continue to work.
+Edit the cloud provider list in `website/releases.mjs`. Logos in `content/images/symbols/` should work as standalone SVG images and be legible on the light logo surface used in dark mode.
 
 === Adding a Logo
 
 To add a new logo, submit a PR, adding a new metadata `.yml` file in `content/_data/logo` and a new directory containing the logo assets into `content/images/logos/`.
+The link:/artwork/[Artwork gallery] sorts cards by metadata ID (the filename without `.yml`). Each card's permalink is derived from its `name`, so renaming artwork changes its fragment URL.
 
 Logo requirements:
 
