@@ -5,13 +5,14 @@
 
 
 require 'faraday'
-require 'faraday/follow_redirects'
 require 'fileutils'
 require 'json'
 require 'uri'
 require 'yaml'
 require 'zip'
 require 'csv'
+require_relative 'https_redirect'
+require_relative 'safe_zip_entry'
 
 
 RESOURCES = [
@@ -85,14 +86,25 @@ class Fetcher
   # into the fetching of specific resources themeslves
   def fetch_resource(origin)
     retries = 3
-    conn = Faraday.new(:ssl => {:verify => true}) do |f|
+    conn = Faraday.new(:ssl => { verify: true }) do |f|
       f.options.timeout = 30
       f.options.open_timeout = 10
-      f.use Faraday::FollowRedirects::Middleware, limit: 5
       f.adapter Faraday.default_adapter
     end
+    url = HttpsRedirect.validate(origin)
     begin
-      conn.get(origin)
+      redirects = 0
+      loop do
+        response = conn.get(url.to_s)
+        return response unless [301, 302, 303, 307, 308].include?(response.status)
+
+        location = response.headers['location']
+        return response unless location
+        raise HttpsRedirect::UnsafeRedirectError, "Too many redirects fetching #{origin}" if redirects >= 5
+
+        url = HttpsRedirect.resolve(url, location)
+        redirects += 1
+      end
     rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
       if retries > 0
         retries -= 1
@@ -191,13 +203,7 @@ class Fetcher
 
         Zip::File.open(destination) do |zip_file|
           zip_file.each do |f|
-            raise "Zip entry #{f.name} is a symlink, which this script doesn't extract" if f.symlink?
-
-            fpath = File.join(zip_dest, f.name)
-            real_path = File.expand_path(fpath)
-            unless real_path == dest_dir || real_path.start_with?(dest_dir + File::SEPARATOR)
-              raise "Zip entry #{f.name} would extract outside #{zip_dest}"
-            end
+            fpath = SafeZipEntry.path(zip_dest, f)
             FileUtils.mkdir_p(File.dirname(fpath))
             zip_file.extract(f, fpath)
           end
