@@ -514,9 +514,8 @@ if they are not disconnected manually.
 Scripts] — Several scripts to display data about http sessions, threads,
 memory, JVM or MBeans, when using the Monitoring plugin.
 * https://wiki.jenkins.io/display/JENKINS/My+Test+Grovvy[My Test Grovvy]
-* https://wiki.jenkins.io/display/JENKINS/Parameterized+System+Groovy+script[Parameterized
-System Groovy script] — This script will demonstrate how to get parameters in a
-system groovy script.
+* <<parameterized-system-groovy-script,Parameterized System Groovy script>> —
+How to get build parameters in a system Groovy script.
 * https://wiki.jenkins.io/display/JENKINS/Preselect+username+in+Maven+Release+Build[Preselect
 username in Maven Release Build]
 * https://wiki.jenkins.io/display/JENKINS/Printing+a+list+of+credentials+and+their+IDs[Printing
@@ -548,6 +547,51 @@ on your Jenkins server
 * https://wiki.jenkins.io/display/JENKINS/Wipe+workspaces+for+a+set+of+jobs+on+all+nodes[Wipe
 workspaces for a set of jobs on all nodes] — The script wipes workspaces of
 certain jobs on all nodes.
+
+[#parameterized-system-groovy-script]
+=== Parameterized System Groovy script
+
+The https://plugins.jenkins.io/groovy[Groovy plugin] adds an *Execute system Groovy script* build step to freestyle projects.
+Unlike the Script Console, this step runs as part of a build.
+The script still runs inside the Jenkins controller JVM, and the plugin binds the current build to the `build` variable and the build log to `out`.
+
+When the project is parameterized (*This project is parameterized* in the project configuration), the values chosen for a build are stored in its `ParametersAction`.
+This script prints them and then reads one parameter, `FOOBAR`, by name:
+
+[source,groovy]
+----
+import hudson.model.ParametersAction
+
+def parametersAction = build.getAction(ParametersAction)
+
+// Print the parameters of this build, skipping passwords and other sensitive values
+def parameters = parametersAction?.parameters ?: []
+parameters.findAll { !it.sensitive }.each { p ->
+    out.println "${p.name} = ${p.value}"
+}
+
+// Read a single parameter by name
+def foobar = parametersAction?.getParameter('FOOBAR')
+if (foobar != null && !foobar.sensitive) {
+    out.println "FOOBAR is ${foobar.value}"
+}
+----
+
+For a build started with `FOOBAR` set to `hello` and a choice parameter `CHOICEparam` set to `bar`, the console output contains:
+
+[source]
+----
+FOOBAR = hello
+CHOICEparam = bar
+FOOBAR is hello
+----
+
+`getParameter` returns `null` when the build has no parameter with that name, and the `sensitive` check keeps a password parameter out of the log here as well.
+
+The step checks *Use Groovy Sandbox* by default, and the sandbox rejects calls such as `getAction` until they are approved.
+An administrator can approve those signatures, or clear the checkbox to run the script outside the sandbox.
+A script saved without the sandbox by a user who is not a Jenkins administrator waits for an administrator to approve it.
+See link:/doc/book/managing/script-approval/[In-process Script Approval] for details.
 
 == Plugins enabling Groovy usage
 
