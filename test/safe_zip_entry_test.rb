@@ -6,7 +6,15 @@ require 'tmpdir'
 require_relative '../scripts/safe_zip_entry'
 
 class SafeZipEntryTest < Minitest::Test
-  Entry = Struct.new(:name, :unix_perms)
+  Entry = Struct.new(:name, :type) do
+    def file?
+      type == :file
+    end
+
+    def directory?
+      type == :directory
+    end
+  end
 
   def setup
     @directory = Dir.mktmpdir('safe-zip-entry')
@@ -18,13 +26,13 @@ class SafeZipEntryTest < Minitest::Test
     FileUtils.remove_entry(@directory) if File.exist?(@directory)
   end
 
-  def path(name, mode = 0o100644)
-    SafeZipEntry.path(@destination, Entry.new(name, mode))
+  def path(name, type = name.end_with?('/') ? :directory : :file)
+    SafeZipEntry.path(@destination, Entry.new(name, type))
   end
 
   def test_accepts_nested_files_and_directory_entries
     assert_equal File.join(@destination, 'docs', 'guide.adoc'), path('docs/guide.adoc')
-    assert_equal File.join(@destination, 'docs'), path('docs/', 0o040755)
+    assert_equal File.join(@destination, 'docs'), path('docs/', :directory)
   end
 
   def test_rejects_parent_traversal_including_windows_separators
@@ -52,8 +60,8 @@ class SafeZipEntryTest < Minitest::Test
   end
 
   def test_rejects_symlink_and_special_file_entries
-    [0o120777, 0o010644, 0o020644, 0o060644].each do |mode|
-      assert_raises(SafeZipEntry::UnsafeEntryError) { path('link', mode) }
+    [:symlink, :fifo, :socket, :block_device].each do |type|
+      assert_raises(SafeZipEntry::UnsafeEntryError) { path('link', type) }
     end
   end
 
@@ -64,7 +72,7 @@ class SafeZipEntryTest < Minitest::Test
     File.symlink(real_destination, linked_destination)
 
     assert_raises(SafeZipEntry::UnsafeEntryError) do
-      SafeZipEntry.path(linked_destination, Entry.new('file.txt', 0o100644))
+      SafeZipEntry.path(linked_destination, Entry.new('file.txt', :file))
     end
   end
 

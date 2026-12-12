@@ -29,16 +29,16 @@ module SafeZipEntry
       raise UnsafeEntryError, "Refusing non-portable ZIP entry path: #{entry.name.inspect}"
     end
 
-    target = File.expand_path(name, root)
+    safe_name = relative_path.cleanpath.to_s
+    target = File.expand_path(safe_name, root)
     root_prefix = root.end_with?(File::SEPARATOR) ? root : root + File::SEPARATOR
     unless target.start_with?(root_prefix)
       raise UnsafeEntryError, "Refusing ZIP entry outside extraction directory: #{entry.name.inspect}"
     end
 
-    # Unix ZIP metadata can represent links and special files. Do not allow
-    # them to redirect subsequent writes or create non-regular filesystem data.
-    file_type = entry.unix_perms & 0o170000
-    unless [0, 0o100000, 0o040000].include?(file_type)
+    # Rubyzip exposes regular files and directories separately from symlinks
+    # and unknown entry types. Only extract the two ordinary entry kinds.
+    unless entry.file? || entry.directory?
       raise UnsafeEntryError, "Refusing non-regular file in ZIP archive: #{entry.name.inspect}"
     end
 
@@ -56,7 +56,9 @@ module SafeZipEntry
       raise UnsafeEntryError, "Refusing ZIP entry that would overwrite a symlink: #{entry.name.inspect}"
     end
 
-    target
+    # Preserve the caller's path form. The site fetcher passes a repository-
+    # relative destination, which Zip::Entry#extract expects relative to cwd.
+    File.join(destination, safe_name)
   end
 
   # Windows treats these names as devices even when they appear below a
