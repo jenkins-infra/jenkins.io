@@ -63,7 +63,7 @@ site-stage: site-build
 
 ## Check the generated site and preview routing.
 site-check: site-stage
-	./scripts/node node --test scripts/assemble-site.test.mjs scripts/asciidoctor-warnings.test.mjs scripts/code-copy.test.mjs scripts/fetch-external-resources.test.mjs scripts/lts-aliases.test.mjs scripts/serve-site.test.mjs website/*.test.mjs
+	./scripts/node node --test scripts/assemble-site.test.mjs scripts/asciidoctor-warnings.test.mjs scripts/code-copy.test.mjs scripts/fetch-external-resources.test.mjs scripts/lts-aliases.test.mjs scripts/serve-site.test.mjs scripts/site-watch.test.mjs website/*.test.mjs
 	./scripts/node node antora/build.mjs --check-pins
 	./scripts/node node antora/test-output.mjs "$(STAGING_DIR)/antora"
 	./scripts/node node website/check.mjs "$(STAGING_DIR)/react"

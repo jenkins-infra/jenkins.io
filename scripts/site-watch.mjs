@@ -3,6 +3,46 @@ import { watch } from 'node:fs';
 import { join } from 'node:path';
 import { buildTimer } from './build-timing.mjs';
 
+export function terminateBuildTree(command, platform = process.platform) {
+  if (!command?.pid) return;
+
+  if (platform === 'win32') {
+    const killer = spawn('taskkill', ['/pid', String(command.pid), '/t', '/f'], {
+      stdio: 'ignore', windowsHide: true,
+    });
+    let fallbackUsed = false;
+    const fallback = () => {
+      if (fallbackUsed) return;
+      fallbackUsed = true;
+      command.kill('SIGTERM');
+    };
+    killer.once('error', fallback);
+    killer.once('exit', (code) => { if (code !== 0) fallback(); });
+    return;
+  }
+
+  const signalGroup = (signal) => {
+    try {
+      process.kill(-command.pid, signal);
+    } catch (error) {
+      if (error.code === 'ESRCH') return false;
+      command.kill(signal);
+    }
+    return true;
+  };
+
+  if (!signalGroup('SIGTERM')) return;
+  const forceStop = setTimeout(() => {
+    try {
+      process.kill(-command.pid, 0);
+      process.kill(-command.pid, 'SIGKILL');
+    } catch (error) {
+      if (error.code !== 'ESRCH') console.error('Could not stop preview build process group:', error.message);
+    }
+  }, 1000);
+  forceStop.unref();
+}
+
 export function watchSite(buildDir, output, onBuild) {
   const clients = new Set();
   const staging = join(buildDir, 'development');
@@ -27,6 +67,7 @@ export function watchSite(buildDir, output, onBuild) {
       const command = spawn('make', ['site-nginx', `BUILD_DIR=${buildDir}`, `STAGING_DIR=${staging}`,
         'STAGING_INDEXABLE=0'], {
         env: { ...process.env, MAKEFLAGS: '', USE_LOCAL_NODE: 'true' },
+        detached: process.platform !== 'win32',
         stdio: 'inherit',
       });
       child = command;
@@ -129,7 +170,7 @@ export function watchSite(buildDir, output, onBuild) {
       clearInterval(heartbeat);
       watchers.forEach((watcher) => watcher.close());
       for (const response of clients) response.end();
-      child?.kill();
+      terminateBuildTree(child);
       worker?.kill();
     },
   };

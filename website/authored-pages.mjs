@@ -5,6 +5,7 @@ import { renderAsciiDoc, splitFrontmatter } from './content.mjs';
 import { validateTarget } from './legacy-redirects.mjs';
 import { renderMarkdown } from './markdown.mjs';
 import { hasProjectSidebar } from './project-sidebar.mjs';
+import { javadocLinks } from './references.mjs';
 
 const roots = ['doc/administration', 'doc/developer', 'participate', 'events', 'sigs', 'solutions'];
 const standalone = [
@@ -16,6 +17,14 @@ const chapterRoot = '/doc/developer/';
 const partialRoot = 'doc/developer/tutorial-improve/';
 const partialFiles = ['_compile-the-plugin', '_create-a-branch', '_create-a-pull-request', '_install-apache-maven'];
 const allowedLayouts = new Set(['developer', 'developerchapter', 'developersection', 'simplepage', 'project', 'sig', 'solution', 'gsodproject']);
+
+export function convertLegacyDocLinks(body) {
+  return javadocLinks(body)
+    .replace(/(?<![\w\\-])jira:([A-Z][A-Z0-9]+-\d+)\[((?:\\.|[^\]])*)\]/g,
+      (_, id, label) => `link:https://issues.jenkins.io/browse/${id}[${label || id}]`)
+    .replace(/(?<![\w\\-])jep:(\d+)(#[^\s\[]+)?\[((?:\\.|[^\]])*)\]/g,
+      (_, id, fragment = '', label) => `link:https://github.com/jenkinsci/jep/blob/master/jep/${id}/README.adoc${fragment}[${label || `JEP-${id}`}]`);
+}
 
 async function* adocFiles(dir, path) {
   for (const entry of (await readdir(join(dir, path), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -49,7 +58,7 @@ export async function loadAuthoredPages(contentDir, legacyOrigin, assets) {
       throw new Error(`Unsupported page layout or missing title: ${source}`);
     }
     const input = body.replace(/^include::([^\n]+)\[\][ \t]*$/gm, (line, path) => partials.get(path) ?? line);
-    const render = (text, outline = false) => renderAsciiDoc(text, route, legacyOrigin, assets, { pluginLinks: true, outline });
+    const render = (text, outline = false) => renderAsciiDoc(convertLegacyDocLinks(text), route, legacyOrigin, assets, { pluginLinks: true, outline });
     const article = source.endsWith('.md') ? { html: renderMarkdown(input, {
       base: `https://www.jenkins.io${route}`,
     }) } : render(input, hasProjectSidebar(metadata));
