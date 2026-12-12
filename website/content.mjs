@@ -42,7 +42,7 @@ const shellAssets = [
   'images/logo-title-opengraph.png', 'favicon.ico',
 ];
 
-export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {}, localRoutes, pluginLinks, transform, outline = false } = {}) {
+export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {}, localRoutes, pluginLinks = true, transform, outline = false } = {}) {
   // Replace the Awestruct-only feedback include with a separate, static React component.
   const feedback = /^\s*'''\n\+\+\+\+\ninclude::_partials\/_feedback-footer\.html\[\]\n\+\+\+\+\s*$/m;
   const hasFeedback = feedback.test(body);
