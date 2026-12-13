@@ -40,7 +40,6 @@ export function terminateBuildTree(command, platform = process.platform) {
       if (error.code !== 'ESRCH') console.error('Could not stop preview build process group:', error.message);
     }
   }, 1000);
-  forceStop.unref();
 }
 
 export function watchSite(buildDir, output, onBuild) {

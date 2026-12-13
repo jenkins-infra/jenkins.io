@@ -63,14 +63,16 @@ test('shutdown stops recipe descendants before they can write later artifacts', 
   const lateArtifact = join(directory, 'late-artifact');
   const childScript = `
     const fs = require('node:fs');
+    process.on('SIGTERM', () => {});
     fs.writeFileSync(${JSON.stringify(ready)}, 'ready');
-    setTimeout(() => fs.writeFileSync(${JSON.stringify(lateArtifact)}, 'late'), 700);
+    setTimeout(() => fs.writeFileSync(${JSON.stringify(lateArtifact)}, 'late'), 1400);
   `;
   const parentScript = `
     require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(childScript)}], { stdio: 'ignore' });
     setInterval(() => {}, 1000);
   `;
   const command = spawn(process.execPath, ['-e', parentScript], { detached: true, stdio: 'ignore' });
+  t.after(() => terminateBuildTree(command));
   await once(command, 'spawn');
 
   const deadline = Date.now() + 3000;
@@ -87,6 +89,6 @@ test('shutdown stops recipe descendants before they can write later artifacts', 
   terminateBuildTree(command);
   const [, signal] = await once(command, 'exit');
   assert.equal(signal, 'SIGTERM');
-  await new Promise((resolve) => setTimeout(resolve, 850));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
   await assert.rejects(access(lateArtifact), { code: 'ENOENT' });
 });
