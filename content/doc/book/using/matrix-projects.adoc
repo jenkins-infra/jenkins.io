@@ -1,0 +1,105 @@
+---
+layout: section
+title: Multi-configuration Projects
+---
+ifdef::backend-html5[]
+:description:
+:author:
+:sectanchors:
+:toc:
+:hide-uri-scheme:
+endif::[]
+
+= Multi-configuration Projects
+
+////
+Pages to mark as deprecated by this document:
+
+https://wiki.jenkins.io/display/JENKINS/Building+a+matrix+project
+////
+
+A multi-configuration project, also called a matrix project, runs the same build steps once for every combination of a set of values.
+It saves you from keeping several near-identical freestyle projects that differ only in a target platform, a JDK, or a build flavor.
+
+This project type comes from the plugin:matrix-project[Matrix Project plugin], which must be installed.
+Choose *Multi-configuration project* on the *New Item* page.
+Jenkins cannot convert an existing project into a multi-configuration project later, so pick this type when creating it.
+
+Pipeline projects get the same result from the Declarative `matrix` directive, described in link:/doc/book/pipeline/syntax/#declarative-matrix[Pipeline Syntax].
+
+== The configuration matrix
+
+Take a build that compiles for three targets, `alpha`, `beta` and `gamma`, and produces both a debug and a release output.
+As a freestyle project it needs six nearly identical Ant invocations:
+
+[source]
+----
+set-target-alpha debug compile
+set-target-beta debug compile
+set-target-gamma debug compile
+set-target-alpha release compile
+set-target-beta release compile
+set-target-gamma release compile
+----
+
+A multi-configuration project replaces them with one build step that uses variables:
+
+[source]
+----
+$target $releasetype compile
+----
+
+The values come from two axes, added in the *Configuration Matrix* section with *Add axis* and *User-defined Axis*:
+
+[cols="1,3",options="header"]
+|===
+|Name |Values
+|`target` |`set-target-alpha set-target-beta set-target-gamma`
+|`releasetype` |`debug release`
+|===
+
+The values of an axis are separated by spaces.
+Jenkins builds every combination of the axis values, six configurations in this example, and exposes each axis name as an environment variable in the build.
+Adding a `debug-optimized` value to `releasetype` adds three more configurations, one for each target, without touching the build steps.
+
+== Axis types
+
+User-defined Axis:: A name and a list of values.
+Label expression:: One label expression per line. Each configuration runs on an agent that matches its expression.
+Agents:: Individual agents or labels that the configurations run on.
+JDK:: The JDK installations configured under *Manage Jenkins > Tools*. This axis is offered only when JDK installations exist.
+
+The *Label expression* and *Agents* axes are offered only when the controller has agents or clouds.
+
+== Choosing which combinations run
+
+Combination Filter::
+A Groovy expression evaluated for each combination, with the axis names as variables.
+Only the combinations for which it returns `true` are built.
+For example, `!(target == "set-target-gamma" && releasetype == "release")` skips the gamma release build and leaves five configurations.
+The expression runs in the Groovy sandbox, so unusual method calls need link:/doc/book/managing/script-approval/[script approval].
+
+Run each configuration sequentially::
+Builds one configuration at a time instead of all at once.
+
+Execute touchstone builds first::
+Builds the configurations that match its *Filter* first.
+The other configurations are built only if the touchstone builds are at least as good as the *Required result*, which is either *Stable* or *Unstable*.
+With the filter `releasetype == "debug"`, the three debug configurations run before any release configuration starts.
+
+== Builds and history
+
+Each configuration behaves much like a project of its own, with its own build history, console output, workspace and environment.
+The page of a multi-configuration build shows which configurations ran and their results.
+Open a configuration to see its builds and console logs.
+
+To refer to a single configuration from another project, see link:/doc/book/using/referencing-another-project-by-name/#matrix-projects[Referencing another project by name].
+
+== Executors
+
+The parent build only coordinates the configuration builds.
+It runs as a flyweight task, so it does not take one of the executors configured on a node.
+
+*Restrict where this project can be run* applies to that parent build only.
+To choose where the configurations themselves run, add a *Label expression* or *Agents* axis.
+Without one, each configuration can run on any node with a free executor.
