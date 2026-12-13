@@ -37,7 +37,14 @@ export function terminateBuildTree(command, platform = process.platform) {
       process.kill(-command.pid, 0);
       process.kill(-command.pid, 'SIGKILL');
     } catch (error) {
-      if (error.code !== 'ESRCH') console.error('Could not stop preview build process group:', error.message);
+      if (error.code === 'ESRCH') return;
+      try {
+        command.kill('SIGKILL');
+      } catch (fallbackError) {
+        if (fallbackError.code !== 'ESRCH') {
+          console.error('Could not stop preview build process:', fallbackError.message);
+        }
+      }
     }
   }, 1000);
 }

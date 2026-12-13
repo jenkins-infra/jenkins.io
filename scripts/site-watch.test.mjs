@@ -42,6 +42,7 @@ test('does not signal a process group that already exited', (t) => {
 });
 
 test('falls back to the child handle when process-group signaling is denied', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const calls = [];
   const child = { pid: 4321, kill: (signal) => calls.push(signal) };
   t.mock.method(process, 'kill', () => {
@@ -52,6 +53,9 @@ test('falls back to the child handle when process-group signaling is denied', (t
 
   terminateBuildTree(child, 'linux');
   assert.deepEqual(calls, ['SIGTERM']);
+
+  t.mock.timers.tick(1000);
+  assert.deepEqual(calls, ['SIGTERM', 'SIGKILL']);
 });
 
 test('shutdown stops recipe descendants before they can write later artifacts', {
