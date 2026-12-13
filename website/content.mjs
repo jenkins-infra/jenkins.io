@@ -61,7 +61,7 @@ export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes =
       'outfilesuffix': '/',
       'idprefix': '',
       'idseparator': '-',
-      'sectanchors': '',
+      'sectanchors': 'after',
       'linkattrs': '',
       'icons': 'font@',
       'notitle': '',
