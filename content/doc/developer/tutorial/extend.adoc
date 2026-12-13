@@ -15,6 +15,8 @@ It's time to extend the sample plugin with new features:
 
 * Record the name used in the greeting not just in the build log, but a proper data structure.
 * Add a new page to the build that shows the name used in the greeting.
+* Add a global setting for the greeting.
+* Let administrators define installations of an external tool.
 
 It is important that we store the name that was used when the build was run, rather than use the one in the configuration, as the configuration may change.
 
@@ -249,6 +251,222 @@ Once this is done, we need to extend the view to _include_ the side panel view f
 With these changes, the view we created properly integrates with the Jenkins UI, appearing no different from built-in pages related to a build:
 
 image::developer/tutorial/view2.png[]
+
+== Add a global setting
+
+Some settings belong to the whole controller rather than to a single build step.
+As an example, let the administrator choose the greeting that the build step prints in English, instead of the hard-coded "Hello".
+
+Create a class called `HelloWorldConfiguration` in the same package as `HelloWorldBuilder`, extending jenkinsdoc:jenkins.model.GlobalConfiguration[]:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.Extension;
+import hudson.ExtensionList;
+import jenkins.model.GlobalConfiguration;
+import org.jenkinsci.Symbol;
+import org.kohsuke.stapler.DataBoundSetter;
+
+@Extension // <1>
+@Symbol("helloWorld") // <2>
+public class HelloWorldConfiguration extends GlobalConfiguration {
+
+    private String greeting = "Hello";
+
+    public HelloWorldConfiguration() {
+        load(); // <3>
+    }
+
+    public static HelloWorldConfiguration get() { // <4>
+        return ExtensionList.lookupSingleton(HelloWorldConfiguration.class);
+    }
+
+    public String getGreeting() {
+        return greeting;
+    }
+
+    @DataBoundSetter // <5>
+    public void setGreeting(String greeting) {
+        this.greeting = greeting;
+        save(); // <6>
+    }
+}
+----
+<1> `@Extension` registers the class with Jenkins, which creates a single instance of it.
+<2> `@Symbol` gives the configuration a short, stable name, used for example by the plugin:configuration-as-code[Configuration as Code plugin].
+<3> `load()` reads the saved values, if there are any, when Jenkins starts.
+<4> A convenience method to get the instance from other classes.
+<5> When the administrator saves the form, Jenkins sets each field through its `@DataBoundSetter`.
+<6> `save()` writes the configuration to `io.jenkins.plugins.sample.HelloWorldConfiguration.xml` in the Jenkins home directory.
+
+Next, the form.
+Create the directory `src/main/resources/io/jenkins/plugins/sample/HelloWorldConfiguration/` and add a file named `config.jelly` to it:
+
+[source,xml]
+----
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+    <f:section title="Hello World"> <!--1-->
+        <f:entry title="Greeting" field="greeting"> <!--2-->
+            <f:textbox/>
+        </f:entry>
+    </f:section>
+</j:jelly>
+----
+<1> The section shown on the *Manage Jenkins > System* page.
+<2> `field` connects the text box to the `greeting` property: the form shows `getGreeting()` and saving calls `setGreeting(String)`.
+
+Finally, use the setting in `HelloWorldBuilder`:
+
+[source,java]
+----
+(...)
+        if (useFrench) {
+            listener.getLogger().println("Bonjour, " + name + "!");
+        } else {
+            listener.getLogger().println(HelloWorldConfiguration.get().getGreeting() + ", " + name + "!"); // <1>
+        }
+(...)
+----
+<1> This is the only changed line.
+
+Run the plugin again with `mvn hpi:run`, open *Manage Jenkins > System*, and set *Greeting* in the *Hello World* section to `Howdy`.
+After saving, a build with the build step prints `Howdy, Jenkins!`, and the value is still there after a restart.
+
+The link:/doc/developer/forms/structured-form-submission/[structured form submission] page explains in more detail how form data is bound to objects.
+
+== Add a tool installation
+
+Build steps often call an external program, such as a compiler or a test runner.
+Instead of hard-coding where that program is installed, a plugin can let administrators define _tool installations_ on the *Manage Jenkins > Tools* page, the same way Jenkins does for JDK or Maven.
+Users can read more about that page in link:/doc/book/managing/tools/[Tools and Automatic Installers].
+
+To keep the example short, our tool is a fictional program called `hello`.
+Create a class called `HelloToolInstallation` that extends jenkinsdoc:hudson.tools.ToolInstallation[]:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.EnvVars;
+import hudson.Extension;
+import hudson.model.EnvironmentSpecific;
+import hudson.model.Node;
+import hudson.model.TaskListener;
+import hudson.slaves.NodeSpecific;
+import hudson.tools.ToolDescriptor;
+import hudson.tools.ToolInstallation;
+import hudson.tools.ToolProperty;
+import java.io.IOException;
+import java.util.List;
+import org.jenkinsci.Symbol;
+import org.kohsuke.stapler.DataBoundConstructor;
+
+public class HelloToolInstallation extends ToolInstallation
+        implements NodeSpecific<HelloToolInstallation>, EnvironmentSpecific<HelloToolInstallation> { // <1>
+
+    @DataBoundConstructor
+    public HelloToolInstallation(String name, String home, List<? extends ToolProperty<?>> properties) {
+        super(name, home, properties);
+    }
+
+    @Override
+    public HelloToolInstallation forNode(Node node, TaskListener log) throws IOException, InterruptedException {
+        return new HelloToolInstallation(getName(), translateFor(node, log), getProperties().toList()); // <2>
+    }
+
+    @Override
+    public HelloToolInstallation forEnvironment(EnvVars environment) {
+        return new HelloToolInstallation(getName(), environment.expand(getHome()), getProperties().toList()); // <3>
+    }
+
+    @Extension
+    @Symbol("hello")
+    public static final class DescriptorImpl extends ToolDescriptor<HelloToolInstallation> {
+
+        public DescriptorImpl() {
+            load(); // <4>
+        }
+
+        @Override
+        public void setInstallations(HelloToolInstallation... installations) {
+            super.setInstallations(installations);
+            save(); // <4>
+        }
+
+        @Override
+        public String getDisplayName() {
+            return "Hello"; // <5>
+        }
+    }
+}
+----
+<1> These two interfaces let a build adjust the installation to the agent it runs on and to the build environment.
+<2> `translateFor` returns the home directory to use on that node. Tool properties can change it per agent, and automatic installers can install the tool there.
+<3> Expands environment variables, so an installation directory such as `/opt/hello-${HELLO_VERSION}` follows the value of `HELLO_VERSION` in the build.
+<4> `ToolDescriptor` keeps the list of installations in memory only. The descriptor loads it when Jenkins starts and saves it every time the administrator changes it, in `io.jenkins.plugins.sample.HelloToolInstallation.xml`.
+<5> The name used on the *Tools* page, for example in the *Add Hello* button.
+
+Jenkins shows the list of installations, the buttons to add and delete them, and the tool properties such as *Install automatically* on its own.
+The plugin only has to provide the fields of one installation.
+Create `src/main/resources/io/jenkins/plugins/sample/HelloToolInstallation/config.jelly`:
+
+[source,xml]
+----
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+    <f:entry title="Name" field="name">
+        <f:textbox/>
+    </f:entry>
+    <f:entry title="Installation directory" field="home">
+        <f:textbox/>
+    </f:entry>
+</j:jelly>
+----
+
+A build step can now look up the installations and resolve them for the node and environment of the build.
+In `HelloWorldBuilder`, print where each one is:
+
+[source,java]
+----
+(...)
+import hudson.model.Computer;
+import hudson.model.Node;
+import jenkins.model.Jenkins;
+(...)
+    @Override
+    public void perform(Run<?, ?> run, FilePath workspace, EnvVars env, Launcher launcher, TaskListener listener)
+            throws InterruptedException, IOException {
+        HelloToolInstallation.DescriptorImpl descriptor =
+                Jenkins.get().getDescriptorByType(HelloToolInstallation.DescriptorImpl.class);
+        for (HelloToolInstallation tool : descriptor.getInstallations()) {
+            Computer computer = workspace.toComputer(); // <1>
+            Node node = computer == null ? null : computer.getNode();
+            if (node != null) {
+                tool = tool.forNode(node, listener); // <2>
+            }
+            tool = tool.forEnvironment(env); // <3>
+            listener.getLogger().println("Tool " + tool.getName() + " is at " + tool.getHome());
+        }
+        (...)
+----
+<1> The workspace tells us which agent, or the built-in node, the build runs on.
+<2> Adjust the installation for that node.
+<3> Expand the build's environment variables in the installation directory.
+
+NOTE: Recent versions of the `hello-world` archetype generate this `perform` signature, with an `EnvVars` parameter.
+If your builder has the older signature without it, get the environment with `run.getEnvironment(listener)`.
+
+Run the plugin again, add an installation named `hello-1.0` with the installation directory `/opt/hello-${HELLO_VERSION}` on *Manage Jenkins > Tools*, and build a project with the build step and a `HELLO_VERSION` parameter set to `2.0`.
+The console output then contains:
+
+[source]
+----
+Tool hello-1.0 is at /opt/hello-2.0
+Howdy, Jenkins!
+----
 
 Congratulations, you've successfully created and substantially extended a Jenkins plugin!
 
