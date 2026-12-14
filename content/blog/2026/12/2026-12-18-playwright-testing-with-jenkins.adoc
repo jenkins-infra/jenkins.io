@@ -21,7 +21,7 @@ Playwright and Jenkins can get you there, but only with some discipline. The tip
 
 Get the basics right before touching the pipeline. Most flaky Jenkins runs trace back to a missing dependency or a browser version that does not match the project.
 
-* A Jenkins controller with at least one Linux agent that has the Docker CLI installed and permission to access a Docker daemon
+* A Jenkins controller with at least one Linux agent that has the Docker CLI installed, permission to access a Docker daemon, and the label `docker`
 * A Playwright project with a committed playwright.config.ts file
 * A Git repository that Jenkins can clone through a stored credential
 * The Pipeline, Docker Pipeline, and JUnit plugins installed on the controller
@@ -36,7 +36,7 @@ pipeline {
     agent {
         docker {
             image 'mcr.microsoft.com/playwright:v1.50.0-jammy'
-            reuseNode true
+            label 'docker'
         }
     }
     environment {
@@ -69,6 +69,7 @@ pipeline {
 
 A few habits make this file hold up over time:
 
+* Run the pipeline only on agents that can start containers. The `label 'docker'` line does that. Assign the label to your Docker-capable Linux agents, or set a default link:/doc/book/pipeline/docker/#specifying-a-docker-label[Docker label] for all Docker-based Pipelines.
 * Match the Docker image tag to the exact @playwright/test version in your lock file. A version mismatch causes "browser not found" errors that eat an afternoon.
 * Use npm ci instead of npm install so the build installs exactly what the lock file records.
 * Always set a timeout. A hung browser should fail the build, not tie up an agent for hours.
@@ -112,7 +113,7 @@ Here is what matters most when you run the suite:
 
 A green build tells you little if nobody can see why a red one failed. Publish results where the team already looks, and make failures easy to open.
 
-* Publish JUnit XML with the junit step so Jenkins tracks trends and marks unstable builds.
+* Publish JUnit XML with the junit step in a `post { always { } }` block so Jenkins records results and trends even when tests fail. In this pipeline a failing test run makes `npx playwright test` exit with a nonzero code, so Jenkins marks the build as failed, and the junit step shows which tests broke.
 * Install the HTML Publisher plugin and publish the Playwright report. To support its JavaScript without weakening Jenkins' default artifact Content Security Policy, configure a separate link:/doc/book/security/user-content/#resource-root-url[Resource Root URL]. Alternatively, download the archived report and open it locally with `npx playwright show-report playwright-report`.
 * Send notifications only on failure. People stop reading alerts that arrive on every green build.
 * Review the trend graph every week. A test that fails one run in ten points to a problem in the suite, not bad luck.
@@ -120,5 +121,3 @@ A green build tells you little if nobody can see why a red one failed. Publish r
 == Conclusion
 
 Continuous testing with Playwright and Jenkins works when the setup is predictable and a little boring. Pin your versions, keep the pipeline and config in code, retry in CI without hiding flakiness, tag tests by the risk they cover, and publish results where developers already look. Start with one smoke stage on every commit, then grow the suite as the team's trust grows.
-
-If your QA team also needs its testing expertise turned into clear, credible content, https://qualipulse.tech[QualiPulse] helps software and QA practitioners do exactly that.
