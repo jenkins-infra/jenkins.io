@@ -9,11 +9,11 @@ For example, Stapler web methods (`#doConfigSubmit`, `doCheckName`, `doFillJobIt
 
 The access modifier annotation jenkinsdoc:component:access-modifier-annotation:org.kohsuke.accmod.Restricted[`@Restricted`] helps solve this problem, by preventing compliant plugins from calling methods annotated to be inaccessible by default.
 Multiple different modes are available, depending on the `value` of the annotation.
-The most commonly modes are the following:
+The most common modes are the following:
 
 * `@Restricted(NoExternalUse.class)` allows access to the annotated element from the same component, but not any others.
   This is the most common way to use this annotation in Jenkins.
-* `@Restricted(DoNotUse.class)` prohibits all programmatic use. This could be used for code only reflectively invoked, e.g., from Jelly views.
+* `@Restricted(DoNotUse.class)` prohibits all programmatic use. This could be used for code only reflectively invoked, for example, from Jelly views.
   As this reduces testability, `NoExternalUse.class` is often used instead, even if the only calls are from test code.
 // TODO Confirm that test code is affected by these annotations.
 * `@Restricted(Beta.class)` can be used to designate elements as being in _beta_.
@@ -23,21 +23,147 @@ Look for jenkinsdoc:component:access-modifier-annotation:org.kohsuke.accmod.Acce
 
 Any calls to annotated elements violating the access restrictions will result in compilation failures.
 
+=== Restricting external use (`NoExternalUse`)
+
+Apply `@Restricted(NoExternalUse.class)` to a `public` class (such as an `@Extension`), constructor, method, or field that must be visible across packages within your plugin or to Jenkins frameworks like Stapler, without exposing it as a public API for other plugins:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.Extension;
+import hudson.model.Item;
+import hudson.model.listeners.ItemListener;
+import org.kohsuke.accmod.Restricted;
+import org.kohsuke.accmod.restrictions.NoExternalUse;
+
+@Restricted(NoExternalUse.class) // <1>
+@Extension
+public class InternalItemListener extends ItemListener {
+
+    @Override
+    public void onCreated(Item item) {
+        // Internal logic for this plugin; external plugins cannot reference this class
+    }
+}
+----
+<1> Other packages inside the same plugin can still reference `InternalItemListener`, while builds of other plugins that depend on this plugin will fail if they reference it.
+
+You can also restrict individual Stapler web methods on a `Descriptor` or `Action` while keeping the enclosing class public:
+
+[source,java]
+----
+import hudson.util.FormValidation;
+import org.kohsuke.accmod.Restricted;
+import org.kohsuke.accmod.restrictions.NoExternalUse;
+import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.POST;
+
+@Restricted(NoExternalUse.class) // <1>
+@POST
+public FormValidation doCheckName(@QueryParameter String value) {
+    if (value == null || value.isBlank()) {
+        return FormValidation.error("Name must not be empty");
+    }
+    return FormValidation.ok();
+}
+----
+<1> Stapler can still invoke `doCheckName` via HTTP requests, while other plugins are prevented from calling it directly in Java code.
+
+=== Prohibiting programmatic calls (`DoNotUse`)
+
+Use `@Restricted(DoNotUse.class)` when a `public` member is only meant to be called reflectively (for example, from a Jelly view) and should not be called directly from any Java code, even within the same plugin:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import org.kohsuke.accmod.Restricted;
+import org.kohsuke.accmod.restrictions.DoNotUse;
+
+public class SampleBuildSummary {
+
+    @Restricted(DoNotUse.class) // <1>
+    public String getFormattedSummary() {
+        return "Invoked only from Jelly views";
+    }
+}
+----
+<1> Any direct Java call to `getFormattedSummary()` triggers a build failure, while Jelly expressions such as `+${it.formattedSummary}+` continue to work.
+
+=== Marking beta APIs (`Beta`)
+
+Use `@Restricted(Beta.class)` to signal that an API is experimental and may change incompatibly in future releases:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import org.kohsuke.accmod.Restricted;
+import org.kohsuke.accmod.restrictions.Beta;
+
+public class ExperimentalApi {
+
+    @Restricted(Beta.class) // <1>
+    public void previewFeature() {
+        // Callers must opt in via useBeta or @SuppressRestrictedWarnings
+    }
+}
+----
+<1> External plugins cannot call `previewFeature()` unless they explicitly opt in to beta APIs.
 
 == Suppressing failures
 
 Sometimes it's necessary to suppress failures.
 The most common reason is the intentional use of `@Restricted(Beta.class)` APIs.
-Support for this is part of the plugin parent POM: Set the property `useBeta` to `true` to allow use of `@Restricted(Beta.class)` annotated elements.
+Support for this is part of the plugin parent POM: set the property `useBeta` to `true` in your `pom.xml` to allow use of `@Restricted(Beta.class)` annotated elements:
+
+[source,xml]
+----
+<properties>
+    <useBeta>true</useBeta>
+</properties>
+----
 
 NOTE: This will suppress failures for use of _any_ `Beta.class` API called in the project.
 As a result, code changes may introduce more uses of `Beta.class` APIs than intended.
 
 There are multiple options to suppress other access modifier restrictions, from most to least responsible:
 
-. You can use the jenkinsdoc:component:access-modifier-suppressions:org.kohsuke.accmod.restrictions.suppressions,SuppressRestrictedWarnings[`SuppressRestrictedWarnings`] annotation from the `access-modifier-suppressions` library to specifically declare which classes's restrictions should be suppressed.
-. You can set the property `access-modifier-checker.failOnError` in your `pom.xml` to check for violations, but not fail the build.
-. You can set the property `access-modifier-checker.skip` in your `pom.xml` to skip the checks altogether.
+. You can use the jenkinsdoc:component:access-modifier-suppressions:org.kohsuke.accmod.restrictions.suppressions.SuppressRestrictedWarnings[`SuppressRestrictedWarnings`] annotation from the `access-modifier-suppressions` library to specifically declare which classes' restrictions should be suppressed:
++
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import com.example.otherplugin.InternalHelper;
+import org.kohsuke.accmod.restrictions.suppressions.SuppressRestrictedWarnings;
+
+public class SampleIntegration {
+
+    @SuppressRestrictedWarnings(InternalHelper.class) // <1>
+    public void callInternalApi() {
+        InternalHelper.performInternalAction();
+    }
+}
+----
+<1> Pass the class (or an array of classes, such as `+{InternalHelper.class, AnotherClass.class}+`) whose `@Restricted` members you intentionally call.
+. You can set the property `access-modifier-checker.failOnError` in your `pom.xml` to check for violations, but not fail the build:
++
+[source,xml]
+----
+<properties>
+    <access-modifier-checker.failOnError>false</access-modifier-checker.failOnError>
+</properties>
+----
+. You can set the property `access-modifier-checker.skip` in your `pom.xml` to skip the checks altogether:
++
+[source,xml]
+----
+<properties>
+    <access-modifier-checker.skip>true</access-modifier-checker.skip>
+</properties>
+----
 
 WARNING: Code is usually annotated `@Restricted` for a reason.
 Use at your own risk!
@@ -55,4 +181,4 @@ The jenkinsdoc:component:access-modifier-annotation:org.kohsuke.accmod.Restricte
 Jenkins plugins are set up to run jenkinsdoc:component:access-modifier-checker:org.kohsuke.accmod.impl.EnforcerMojo[`EnforcerMojo`] during the build after compilation.
 This reads all classes specified in the various `META-INF/services/annotations/org.kohsuke.accmod.Restricted` files in its dependencies and notes all annotated elements.
 Then, all generated class files are inspected for calls to prohibited elements from the previous step.
-If any are are found, unless `access-modifier-checker.skip` is set, the build is failed.
+If any are found, unless `access-modifier-checker.skip` is set, the build is failed.
