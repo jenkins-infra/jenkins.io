@@ -19,6 +19,49 @@ const routeFor = (source) => `/${source.replace(/(?:\/index)?\.adoc$/, '')}/`;
 const routes = new Set(sources.map(routeFor));
 const asciidoc = asciidoctor();
 
+const splitHash = (target) => target.match(/^([^#]*)(.*)$/).slice(1);
+function classPage(name) {
+  const parts = name.split('.');
+  const classIndex = parts.findIndex((part) => !/^[a-z]/.test(part));
+  return classIndex > 0 ? `${parts.slice(0, classIndex).join('/')}/${parts.slice(classIndex).join('.')}.html` : null;
+}
+const shortcuts = {
+  plugin: (id, text) => [`https://plugins.jenkins.io/${id}/`, text || id],
+  jira: (id, text) => [`https://issue-redirect.jenkins.io/${id}`, text ? `${id}: ${text}` : id],
+  jep: (target, text) => {
+    const [number, hash] = splitHash(target);
+    return [`https://github.com/jenkinsci/jep/blob/master/jep/${number}/README.adoc${hash}`, text ? `JEP-${number}: ${text}` : `JEP-${number}`];
+  },
+  javadoc: (target, text) => {
+    const [name, hash] = splitHash(target);
+    return [`https://docs.oracle.com/javase/8/docs/api/${classPage(name)}${hash}`, text || target];
+  },
+  staplerdoc: (target, text) => {
+    const [name, hash] = splitHash(target);
+    return [`https://javadoc.jenkins.io/component/stapler/${classPage(name)}${hash}`, text || target];
+  },
+  jenkinsdoc: (target, text) => {
+    const [reference, hash] = splitHash(target);
+    const segments = reference.split(':');
+    const name = segments.pop();
+    const id = segments.at(-1);
+    const path = id ? `${segments[0] === 'component' ? 'component' : 'plugin'}/${id}/` : '';
+    const page = classPage(name) ?? (id ? `${name}.html` : `byShortName/${name}`);
+    return [`https://javadoc.jenkins.io/${path}${page}${hash.replaceAll('()', '--')}`, text || (id ? `${name} in ${id}` : name)];
+  },
+};
+const shortcutMacros = asciidoc.Extensions.create(function () {
+  for (const [name, link] of Object.entries(shortcuts)) {
+    this.inlineMacro(name, function () {
+      this.parseContentAs('text');
+      this.process((parent, target, attrs) => {
+        const [url, label] = link(target, attrs.text);
+        return this.createInline(parent, 'anchor', label, { type: 'link', target: url });
+      });
+    });
+  }
+});
+
 export function splitFrontmatter(text, source) {
   const match = text.replace(/\r\n/g, '\n').match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)([\s\S]*)$/);
   if (!match) throw new Error(`Missing YAML frontmatter: ${source}`);
@@ -42,19 +85,16 @@ const shellAssets = [
   'images/logo-title-opengraph.png', 'favicon.ico',
 ];
 
-export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {}, localRoutes, pluginLinks, transform, outline = false } = {}) {
+export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {}, localRoutes, transform, outline = false } = {}) {
   // Replace the Awestruct-only feedback include with a separate, static React component.
   const feedback = /^\s*'''\n\+\+\+\+\ninclude::_partials\/_feedback-footer\.html\[\]\n\+\+\+\+\s*$/m;
   const hasFeedback = feedback.test(body);
   let source = body.replace(feedback, '')
     .replace(/^\[pipeline\](?=\n-{4,}\n)/gm, '[source,groovy]');
   if (/^include::/m.test(source)) throw new Error(`Unsupported include in ${route}`);
-  if (pluginLinks) {
-    source = source.replace(/(?<![\w\\-])plugin:([\w.-]+)\[((?:\\.|[^\]])*)\]/g,
-      (_, id, label) => `link:https://plugins.jenkins.io/${id}/[${label || id}]`);
-  }
   const options = {
     safe: 'secure',
+    extension_registry: shortcutMacros,
     attributes: {
       'imagesdir': '/images@',
       'relfileprefix': '../',

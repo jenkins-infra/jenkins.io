@@ -35,7 +35,7 @@ export async function loadUpgradeGuide(contentDir, legacyOrigin, assets, stableV
         const partial = await read(builtInNode);
         body = body.replace(builtInNodeInclude, () => `:leveloffset: +2\n\n${partial}\n\n:leveloffset!:`);
       }
-      const { html } = renderAsciiDoc(body, route, legacyOrigin, assets, { localRoutes, pluginLinks: true });
+      const { html } = renderAsciiDoc(body, route, legacyOrigin, assets, { localRoutes });
       return { ...note, html };
     }));
     return {
@@ -50,6 +50,6 @@ export async function loadUpgradeGuide(contentDir, legacyOrigin, assets, stableV
     metadata: { title: 'Jenkins LTS Upgrade Guide' }, lines,
   }, ...pages, {
     route: windowsRoute, source: windowsSource, metadata,
-    ...renderAsciiDoc(body, windowsRoute, legacyOrigin, assets, { localRoutes, pluginLinks: true }),
+    ...renderAsciiDoc(body, windowsRoute, legacyOrigin, assets, { localRoutes }),
   }];
 }
