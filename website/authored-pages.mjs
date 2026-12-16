@@ -49,7 +49,7 @@ export async function loadAuthoredPages(contentDir, legacyOrigin, assets) {
       throw new Error(`Unsupported page layout or missing title: ${source}`);
     }
     const input = body.replace(/^include::([^\n]+)\[\][ \t]*$/gm, (line, path) => partials.get(path) ?? line);
-    const render = (text, outline = false) => renderAsciiDoc(text, route, legacyOrigin, assets, { pluginLinks: true, outline });
+    const render = (text, outline = false) => renderAsciiDoc(text, route, legacyOrigin, assets, { outline });
     const article = source.endsWith('.md') ? { html: renderMarkdown(input, {
       base: `https://www.jenkins.io${route}`,
     }) } : render(input, hasProjectSidebar(metadata));
