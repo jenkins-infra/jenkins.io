@@ -31,21 +31,177 @@ Extensibility in Jenkins is accomplished by combining the concepts discussed bel
 
 == Extension annotation
 
-link:https://javadoc.jenkins.io/hudson/Extension.html[Extension] is an annotation that allows Jenkins to discover classes, instantiate them, and register them in global lists of implementations of their supertypes and interfaces.
+jenkinsdoc:hudson.Extension[Extension] is an annotation that allows Jenkins to discover classes, instantiate them, and register them in global lists of implementations of their supertypes and interfaces.
 This works for implementations both directly in core, and contributed by plugins, so that plugins can provide implementations of extension points defined in core (or other plugins).
-Whenever Jenkins needs to provide a list, e.g. of security realm implementations (LDAP, Jenkins user database, etc.) it can query for all subtypes of `SecurityRealm` that are annotated with `@Extension`.
-// link:TODO[Learn more about `@Extension`].
+
+In the following example, a custom `jenkinsdoc:hudson.model.listeners.ItemListener[ItemListener]` implementation is registered with `@Extension` so Jenkins notifies it whenever an item is created:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.Extension;
+import hudson.model.Item;
+import hudson.model.listeners.ItemListener;
+import java.util.logging.Logger;
+
+@Extension // <1>
+public class SampleItemListener extends ItemListener { // <2>
+
+    private static final Logger LOGGER = Logger.getLogger(SampleItemListener.class.getName());
+
+    @Override
+    public void onCreated(Item item) {
+        LOGGER.info(() -> "Created item: " + item.getFullName());
+    }
+}
+----
+<1> At compile time, the annotation processor indexes `@Extension` classes so Jenkins discovers and instantiates them at startup without manual registration.
+<2> The class must be `public` and have a `public` no-argument constructor.
+
+Whenever Jenkins needs to provide a list of implementations, for example of security realm implementations (LDAP, Jenkins user database, and so on), it queries `jenkinsdoc:hudson.ExtensionList[ExtensionList]` for all subtypes of `jenkinsdoc:hudson.security.SecurityRealm[SecurityRealm]` that are annotated with `@Extension`:
+
+[source,java]
+----
+import hudson.ExtensionList;
+import hudson.security.SecurityRealm;
+
+for (SecurityRealm realm : ExtensionList.lookup(SecurityRealm.class)) { // <1>
+    // Inspect or use each registered SecurityRealm implementation
+}
+----
+<1> `ExtensionList.lookup(...)` returns all registered implementations of the given `jenkinsdoc:hudson.ExtensionPoint[ExtensionPoint]`. Use `ExtensionList.lookupSingleton(...)` when only a single instance of an extension class is needed.
+
+NOTE: You can also annotate a `public static` factory method or `public static` field with `@Extension` when an extension cannot use a no-argument constructor.
 
 == Descriptors and Describables
 
-`jenkinsdoc:Descriptor[]` and `jenkinsdoc:Describable[]` (or subtypes thereof) are used whenever multiple instances of a certain extension are needed, for example build steps.
-The `Descriptor` can be used to store their global configuration, and as a factory, while the `Describable` is the specific instance with its independent, instance-specific configuration.
+`jenkinsdoc:hudson.model.Descriptor[Descriptor]` and `jenkinsdoc:hudson.model.Describable[Describable]` (or subtypes thereof, such as `jenkinsdoc:hudson.model.AbstractDescribableImpl[AbstractDescribableImpl]` and `jenkinsdoc:hudson.tasks.Builder[Builder]`) are used whenever multiple instances of a certain extension are needed, for example build steps.
+The `Descriptor` is a singleton registered with `@Extension` that acts as a factory and can store global configuration, while the `Describable` is a specific instance with its own independent, instance-specific configuration.
 This is similar to class/object in object-oriented programming.
-// link:TODO[Learn more about `Descriptor` and `Describable`].
+
+In the following example, `GreetingBuilder` is the `Describable` holding per-job configuration, and its nested `DescriptorImpl` is the `Descriptor` registered with `@Extension`:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import edu.umd.cs.findbugs.annotations.NonNull;
+import hudson.Extension;
+import hudson.FilePath;
+import hudson.Launcher;
+import hudson.model.AbstractProject;
+import hudson.model.Run;
+import hudson.model.TaskListener;
+import hudson.tasks.BuildStepDescriptor;
+import hudson.tasks.Builder;
+import java.io.IOException;
+import jenkins.tasks.SimpleBuildStep;
+import org.kohsuke.stapler.DataBoundConstructor;
+import org.kohsuke.stapler.DataBoundSetter;
+
+public class GreetingBuilder extends Builder implements SimpleBuildStep { // <1>
+
+    private final String name;
+    private boolean useFrench;
+
+    @DataBoundConstructor // <2>
+    public GreetingBuilder(String name) {
+        this.name = name;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public boolean isUseFrench() {
+        return useFrench;
+    }
+
+    @DataBoundSetter // <3>
+    public void setUseFrench(boolean useFrench) {
+        this.useFrench = useFrench;
+    }
+
+    @Override
+    public void perform(@NonNull Run<?, ?> run, @NonNull FilePath workspace,
+                        @NonNull Launcher launcher, @NonNull TaskListener listener)
+            throws InterruptedException, IOException {
+        String prefix = useFrench ? "Bonjour, " : "Hello, ";
+        listener.getLogger().println(prefix + name + "!");
+    }
+
+    @Extension // <4>
+    public static final class DescriptorImpl extends BuildStepDescriptor<Builder> {
+
+        @Override
+        public boolean isApplicable(Class<? extends AbstractProject> jobType) {
+            return true;
+        }
+
+        @NonNull
+        @Override
+        public String getDisplayName() {
+            return "Say hello";
+        }
+    }
+}
+----
+<1> `Builder` extends `Describable`. Each configured build step in a job creates a separate `GreetingBuilder` instance with its own `name` and `useFrench` values.
+<2> `@DataBoundConstructor` marks the constructor used by Jenkins to instantiate the `Describable` with required parameters from configuration forms, Pipeline, or Configuration as Code.
+<3> `@DataBoundSetter` marks optional configuration fields so Jenkins binds them via setter methods.
+<4> `DescriptorImpl` is annotated with `@Extension` so Jenkins registers one singleton descriptor that provides metadata (such as the UI display name) and manages instances of `GreetingBuilder`.
 
 == Actionable and Actions
 
-`jenkinsdoc:Actionable[]` is an abstract class allowing subtypes to be extensible using `jenkinsdoc:Action[]` implementations.
-`jenkinsdoc:Action[]` implementations can be used to store arbitrary data with a model object, or contribute additions to its presentation.
-The exact details vary depending on the subtype, but typically, `jenkinsdoc:Actionable[]` objects will show actions in the sidepanel, and route requests to the action's `getUrlName()` to the action, allowing it to contribute pages to `jenkinsdoc:Actionable[]` objects.
-// link:TODO[Learn more about `Action` and `Actionable`].
+`jenkinsdoc:hudson.model.Actionable[Actionable]` is an abstract class allowing subtypes to be extensible using `jenkinsdoc:hudson.model.Action[Action]` implementations.
+`jenkinsdoc:hudson.model.Action[Action]` implementations can be used to store arbitrary data with a model object, or contribute additions to its presentation.
+The exact details vary depending on the subtype, but typically, `jenkinsdoc:hudson.model.Actionable[Actionable]` objects will show actions in the side panel, and route requests to the action's `getUrlName()` to the action, allowing it to contribute pages to `jenkinsdoc:hudson.model.Actionable[Actionable]` objects.
+
+In the following example, `BuildGreetingAction` implements `Action` to store a greeting message on a build and expose it in the side panel:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.model.Action;
+
+public class BuildGreetingAction implements Action {
+
+    private final String message;
+
+    public BuildGreetingAction(String message) {
+        this.message = message;
+    }
+
+    public String getMessage() {
+        return message;
+    }
+
+    @Override
+    public String getIconFileName() {
+        return "document.png"; // <1>
+    }
+
+    @Override
+    public String getDisplayName() {
+        return "Greeting";
+    }
+
+    @Override
+    public String getUrlName() {
+        return "greeting"; // <2>
+    }
+}
+----
+<1> Return `null` from `getIconFileName()`, `getDisplayName()`, and `getUrlName()` if the action only stores data and should not appear in the side panel or expose a URL.
+<2> Stapler routes requests for `<build-url>/greeting` to this action's views (for example, `index.jelly`) and web methods.
+
+Because `jenkinsdoc:hudson.model.Run[Run]` extends `Actionable`, a build step can attach this action to a build during execution:
+
+[source,java]
+----
+run.addAction(new BuildGreetingAction("Hello, " + name + "!"));
+----
+
+To attach an action dynamically to all projects without storing it on each build, use `jenkinsdoc:jenkins.model.TransientActionFactory[TransientActionFactory]` as shown in link:action-for-all-projects/[How to show a menu item on all projects].
