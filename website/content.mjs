@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import asciidoctor from '@asciidoctor/core';
 import { parseFragment, serialize } from 'parse5';
 import { parse } from 'yaml';
+import { registerAsciiDocExtensions } from './asciidoc-extensions.mjs';
 import { hideWarnings } from '../scripts/asciidoctor-warnings.mjs';
 import { projectOutline } from './project-sidebar.mjs';
 
@@ -42,19 +43,16 @@ const shellAssets = [
   'images/logo-title-opengraph.png', 'favicon.ico',
 ];
 
-export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {}, localRoutes, pluginLinks, transform, outline = false } = {}) {
+export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {}, localRoutes, pluginLinks = true, transform, outline = false } = {}) {
   // Replace the Awestruct-only feedback include with a separate, static React component.
   const feedback = /^\s*'''\n\+\+\+\+\ninclude::_partials\/_feedback-footer\.html\[\]\n\+\+\+\+\s*$/m;
   const hasFeedback = feedback.test(body);
   let source = body.replace(feedback, '')
     .replace(/^\[pipeline\](?=\n-{4,}\n)/gm, '[source,groovy]');
   if (/^include::/m.test(source)) throw new Error(`Unsupported include in ${route}`);
-  if (pluginLinks) {
-    source = source.replace(/(?<![\w\\-])plugin:([\w.-]+)\[((?:\\.|[^\]])*)\]/g,
-      (_, id, label) => `link:https://plugins.jenkins.io/${id}/[${label || id}]`);
-  }
   const options = {
     safe: 'secure',
+    extension_registry: registerAsciiDocExtensions(asciidoc.Extensions.create(), { pluginLinks }),
     attributes: {
       'imagesdir': '/images@',
       'relfileprefix': '../',
