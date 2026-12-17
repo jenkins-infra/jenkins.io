@@ -27,16 +27,14 @@ function referenceOrder(a, b) {
 }
 
 export function javadocLinks(body) {
-  return body.replace(/(?<![\w\\-])jenkinsdoc:((?:[\w.-]+:){0,2})([\w.$]+)(#[^\s\[]+)?\[((?:\\.|[^\]])*)\]/g,
-    (_, scope, name, fragment = '', label) => {
+  return body.replace(/(?<![A-Za-z\d\\-])(jenkinsdoc|staplerdoc):((?:[\w.-]+:){0,2})([\w.$]+)(#[^\s\[]+)?\[((?:\\.|[^\]])*)\]/g,
+    (_, macro, scope, name, fragment = '', label) => {
       const segments = scope.split(':').filter(Boolean);
       const id = segments.at(-1);
-      const path = id ? `${segments[0] === 'component' ? 'component' : 'plugin'}/${id}/` : '';
+      const path = macro === 'staplerdoc' ? 'component/stapler/' : id ? `${segments[0] === 'component' ? 'component' : 'plugin'}/${id}/` : '';
       const parts = name.split('.');
       const classIndex = parts.findIndex((part) => !/^[a-z]/.test(part));
-      const classPath = classIndex > 0
-        ? `${parts.slice(0, classIndex).join('/')}/${parts.slice(classIndex).join('.')}.html`
-        : id ? `${name}.html` : `byShortName/${name}`;
+      const classPath = classIndex > 0 ? `${parts.slice(0, classIndex).join('/')}/${parts.slice(classIndex).join('.')}.html` : (id || macro === 'staplerdoc') ? `${name}.html` : `byShortName/${name}`;
       return `link:https://javadoc.jenkins.io/${path}${classPath}${fragment.replaceAll('()', '--')}[${label || (id ? `${name} in ${id}` : name)}]`;
     });
 }
