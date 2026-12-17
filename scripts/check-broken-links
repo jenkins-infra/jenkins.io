@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
+set -euo pipefail
 
-SITE_COPY=build/checklinks
-rm -rf $SITE_COPY
+SITE_COPY="build/checklinks"
+rm -rf "$SITE_COPY"
 echo "Make site copy"
-cp -r build/_site $SITE_COPY
+cp -r build/_site "$SITE_COPY"
 for REDIRECT in zh survey jep/210
 do
-  mkdir -p $SITE_COPY/$REDIRECT
-  echo "foo" > $SITE_COPY/$REDIRECT/index.html
+  mkdir -p "$SITE_COPY/$REDIRECT"
+  echo "foo" > "$SITE_COPY/$REDIRECT/index.html"
 done
 echo "Preprocess links"
-find $SITE_COPY -type f -exec sed -i -e 's/https:\/\/www.jenkins.io/http:\/\/localhost:8888/g' {} \;
+find "$SITE_COPY" -type f \( -name '*.html' -o -name '*.xml' -o -name '*.css' -o -name '*.js' \) -exec bash -euo pipefail -c '
+  tmp=""
+  trap "rm -f \"\$tmp\"" EXIT
+  for file in "$@"; do
+    if grep -qF "https://www.jenkins.io" "$file"; then
+      tmp="$(mktemp)"
+      sed "s|https://www\.jenkins\.io|http://localhost:8888|g" "$file" > "$tmp"
+      cat "$tmp" > "$file"
+      rm -f "$tmp"
+      tmp=""
+    fi
+  done
+' _ {} +
 echo "Site preprocessing done"
 scripts/node npm run check-broken-links
 
