@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import asciidoctor from '@asciidoctor/core';
 import { parseFragment, serialize } from 'parse5';
 import { parse } from 'yaml';
+import { registerAsciiDocExtensions } from './asciidoc-extensions.mjs';
 import { hideWarnings } from '../scripts/asciidoctor-warnings.mjs';
 import { projectOutline } from './project-sidebar.mjs';
 
@@ -49,12 +50,9 @@ export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes =
   let source = body.replace(feedback, '')
     .replace(/^\[pipeline\](?=\n-{4,}\n)/gm, '[source,groovy]');
   if (/^include::/m.test(source)) throw new Error(`Unsupported include in ${route}`);
-  if (pluginLinks) {
-    source = source.replace(/(?<![\w\\-])plugin:([\w.-]+)\[((?:\\.|[^\]])*)\]/g,
-      (_, id, label) => `link:https://plugins.jenkins.io/${id}/[${label || id}]`);
-  }
   const options = {
     safe: 'secure',
+    extension_registry: registerAsciiDocExtensions(asciidoc.Extensions.create(), { pluginLinks }),
     attributes: {
       'imagesdir': '/images@',
       'relfileprefix': '../',
