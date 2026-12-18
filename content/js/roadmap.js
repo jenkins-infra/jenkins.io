@@ -1,53 +1,30 @@
-function filterRoadmap() {
-    // Declare variables
-    const selectors = document.getElementsByClassName("initiative-selector");
-    const filters = [];
-    let filterInitiatives = false;
-    for (let i = 0; i < selectors.length; i++) {
-        const selector = selectors[i];
-        if (selector.checked == true){
-            filters.push(selector.id);
-            filterInitiatives = true;
-        }
-    }
+(() => {
+  const page = document.querySelector('#project-roadmap');
+  const filters = page.querySelector('.roadmap-filters');
+  const selectors = [...filters.querySelectorAll('.initiative-selector')];
+  const rows = page.querySelectorAll('.category-initiatives');
 
-  //table = document.getElementsByClassName("roadmap-table");
-  const categoryHeaders = document.getElementsByClassName("status-category");
-  const categoryInitiatives = document.getElementsByClassName("category-initiatives");
-    
-  for (let categoryId = 0; categoryId < categoryInitiatives.length; categoryId++) {
-    const initiatives = categoryInitiatives[categoryId].getElementsByClassName("initiative");
-    let hasInitiativesToDisplay = false;
-
-    // Loop through all table rows, and hide those who don't match the search query
-    for (let i = 0; i < initiatives.length; i++) {
-      const initiative = initiatives[i];
-      let display = !filterInitiatives;
-      for (let j = 0; j < filters.length; j++) {
-        if (initiative.classList.contains(filters[j])) {
-            display = true;
-            break;
-        }
+  function updateFilters() {
+    const selected = selectors.filter((input) => input.checked).map((input) => input.id);
+    for (const row of rows) {
+      let matches = false;
+      for (const initiative of row.querySelectorAll('.initiative')) {
+        const show = selected.length === 0 || selected.some((label) => initiative.classList.contains(label));
+        if (!show) bootstrap.Tooltip.getInstance(initiative.firstElementChild)?.hide();
+        initiative.hidden = !show;
+        matches ||= show;
       }
-      if (display) {
-        hasInitiativesToDisplay = true;
-        initiative.style.display = "";
-      } else {
-        initiative.style.display = "none";
-      }
-    }
-
-    if (hasInitiativesToDisplay) {
-      categoryHeaders[categoryId].style.display = "";
-    } else {
-      categoryHeaders[categoryId].style.display = "none";
+      row.previousElementSibling.hidden = row.hidden = selected.length > 0 && !matches;
     }
   }
-}
 
-window.addEventListener("load", function() {
-  const tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-  const tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
-    return new bootstrap.Tooltip(tooltipTriggerEl);
-  });
-});
+  filters.addEventListener('change', updateFilters);
+  window.addEventListener('pageshow', updateFilters);
+  updateFilters();
+  filters.hidden = false;
+
+  for (const link of page.querySelectorAll('[data-bs-toggle="tooltip"]')) {
+    new bootstrap.Tooltip(link, { container: 'body' });
+  }
+  anchors.add('#jenkins-roadmap, #references');
+})();

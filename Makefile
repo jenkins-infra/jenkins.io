@@ -1,55 +1,110 @@
-
 BUILD_DIR ?= build
 OUTPUT_DIR ?= $(BUILD_DIR)/_site
-AWESTRUCT_CONFIG=--source-dir=content --output-dir=$(OUTPUT_DIR)
-ASSETS_DIR ?= $(OUTPUT_DIR)/assets/bower
-FONTS_DIR ?= $(OUTPUT_DIR)/css/fonts
 VERSION ?= $(BUILD_NUMBER)-$(shell git rev-parse --short HEAD)
 BRANCH ?= $(shell git rev-parse --abbrev-ref HEAD)
 DOCKER_ORG ?= jenkinsciinfra
+STAGING_DIR ?= $(BUILD_DIR)/staging
+PREVIEW_PORT ?= 4242
+STAGING_INDEXABLE ?= 0
+LTS_SNAPSHOTS ?=
+SITE_WORK_DIR ?= $(BUILD_DIR)/rendered
+INDEXABLE ?= 1
+BASELINE_DIR ?= $(BUILD_DIR)/legacy-site
+ASSETS_DIR ?= $(BUILD_DIR)/vendor-assets/assets/bower
+FONTS_DIR ?= $(BUILD_DIR)/vendor-assets/css/fonts
 
 ## Generate everything (default target)
-all: fetch-reset prepare generate archive
+all: fetch-reset
+	$(MAKE) archive
 ## Download external dependencies and resources necessary to build the site.
-prepare: scripts-permission fetch depends assets
+prepare: scripts-permission fetch depends
 
 ## Runs a live-reloading development server on 127.0.0.1 at port 4242.
-run: prepare scripts/awestruct
-	LISTEN=true ./scripts/awestruct --dev --bind 0.0.0.0 $(AWESTRUCT_CONFIG)
+run: prepare
+	PORT="$(PREVIEW_PORT)" LISTEN=true ./scripts/node node scripts/serve-site.mjs --watch "$(BUILD_DIR)/development-site" "$(BUILD_DIR)"
 
 ## Explicitly generate static website files.
-generate: prepare scripts/awestruct real_generate
+generate: prepare
+	$(MAKE) real_generate
 
 real_generate:
-	./scripts/awestruct --generate --verbose $(AWESTRUCT_CONFIG)
+	$(MAKE) site-build STAGING_DIR="$(SITE_WORK_DIR)" STAGING_INDEXABLE="$(INDEXABLE)"
+	./scripts/node node scripts/assemble-site.mjs "$(SITE_WORK_DIR)" "$(OUTPUT_DIR)"
+
+## Inventory a previously saved static site for comparison.
+site-baseline: $(BUILD_DIR)/node
+	@mkdir -p "$(STAGING_DIR)"
+	./scripts/node node scripts/site-inventory.mjs "$(BASELINE_DIR)" > "$(STAGING_DIR)/baseline.json"
+
+## Build isolated Antora and React artifacts without changing the published site.
+site-build: site-nginx site-react
+
+site-antora: $(BUILD_DIR)/node
+	./scripts/node node antora/build.mjs --build-dir "$(BUILD_DIR)" --output-dir "$(STAGING_DIR)/antora" $(if $(filter 1,$(STAGING_INDEXABLE)),--indexable) $(if $(LTS_SNAPSHOTS),--snapshots "$(LTS_SNAPSHOTS)")
+
+site-nginx: site-antora
+	./scripts/node node scripts/generate-lts-nginx.mjs "$(STAGING_DIR)/antora/doc/lts/routes.json" "$(STAGING_DIR)/nginx"
+
+site-react: site-antora $(BUILD_DIR)/release-history.json
+	./scripts/node node website/build.mjs --build-dir "$(BUILD_DIR)" --output-dir "$(STAGING_DIR)/react" --legacy-origin local \
+		--release-history "$(BUILD_DIR)/release-history.json" --lts-routes "$(STAGING_DIR)/antora/doc/lts/routes.json" \
+		$(if $(filter 1,$(STAGING_INDEXABLE)),--indexable)
+
+$(BUILD_DIR)/release-history.json: scripts/fetch-release-history.mjs | $(BUILD_DIR)/node
+	./scripts/node node scripts/fetch-release-history.mjs "$@"
+
+## Serve the assembled staging site.
+site-preview: site-stage
+	PORT="$(PREVIEW_PORT)" LISTEN=true ./scripts/node node scripts/serve-site.mjs --standalone "$(STAGING_DIR)/site"
+
+## Assemble the isolated static site from both renderers.
+site-stage: site-build
+	./scripts/node node scripts/assemble-site.mjs "$(STAGING_DIR)"
+
+## Check the generated site and preview routing.
+site-check: site-stage
+	./scripts/node node --test scripts/assemble-site.test.mjs scripts/asciidoctor-warnings.test.mjs scripts/code-copy.test.mjs scripts/fetch-external-resources.test.mjs scripts/lts-aliases.test.mjs scripts/serve-site.test.mjs website/*.test.mjs
+	./scripts/node node antora/build.mjs --check-pins
+	./scripts/node node antora/test-output.mjs "$(STAGING_DIR)/antora"
+	./scripts/node node website/check.mjs "$(STAGING_DIR)/react"
+	./scripts/node node scripts/check-site-output.mjs "$(STAGING_DIR)/site" "$(STAGING_INDEXABLE)"
+
+## Compare generated URLs and assets with a saved site.
+site-audit: site-stage
+	./scripts/node node scripts/site-audit.mjs "$(BASELINE_DIR)" "$(STAGING_DIR)/site" > "$(STAGING_DIR)/audit.json"
+
+## Build and verify an indexable release candidate without publishing it.
+release-candidate: $(BUILD_DIR)/fetch
+	$(MAKE) site-check STAGING_INDEXABLE=1 STAGING_DIR="$(BUILD_DIR)/release-candidate"
 
 ## Checks for broken links.
 check-broken-links: generate
-	./scripts/check-broken-links | tee build/check-broken-links.txt | (! grep BROKEN)
+	bash -o pipefail -c './scripts/node node scripts/check-site-links.mjs "$$1" | tee "$$2"' -- "$(OUTPUT_DIR)" "$(BUILD_DIR)/check-broken-links.txt"
 
 # Fetching and generating content from external sources
 # NOTE: Fetch only runs once until flag is reset
-fetch: $(BUILD_DIR)/fetch
+fetch: $(BUILD_DIR)/fetch $(BUILD_DIR)/release-history.json
 
 # Force fetching of resources.
 fetch-reset:
-	@rm -f $(BUILD_DIR)/fetch
+	@rm -f "$(BUILD_DIR)/fetch" "$(BUILD_DIR)/release-history.json"
 
-$(BUILD_DIR)/fetch: $(BUILD_DIR)/ruby scripts/release.rss.rb scripts/fetch-external-resources content/_tmp | $(OUTPUT_DIR)
-	./scripts/ruby bundle exec ./scripts/release.rss.rb 'https://updates.jenkins.io/release-history.json' > $(OUTPUT_DIR)/releases.rss
-	./scripts/ruby bundle exec ./scripts/fetch-external-resources
+$(BUILD_DIR)/fetch: scripts/fetch-external-resources.mjs package-lock.json content/_tmp | $(BUILD_DIR)/node
+	./scripts/node node scripts/fetch-external-resources.mjs
 	@touch $(BUILD_DIR)/fetch
 
 # Ensure scripts are marked +x
 # chmod only runs on these scripts during fresh build or when one of these scripts changes.
 scripts-permission: $(BUILD_DIR)/scripts-permission
 
-$(BUILD_DIR)/scripts-permission: ./scripts/ruby ./scripts/node ./scripts/awestruct ./scripts/release.rss.rb ./scripts/fetch-external-resources ./scripts/check-broken-links | $(OUTPUT_DIR)
+$(BUILD_DIR)/scripts-permission: ./scripts/node | $(BUILD_DIR)
 	chmod u+x $?
 	@touch $(BUILD_DIR)/scripts-permission
 
-docker_build:
-	docker build -t $(DOCKER_ORG)/jenkinsio .
+## Build the Antora/React nginx image from the current checkout and pinned LTS sources.
+docker_build: $(BUILD_DIR)/node
+	@set -e; snapshots=$$(./scripts/node node antora/build.mjs --cache-snapshots "$(BUILD_DIR)/lts-snapshots"); \
+		docker buildx build --load --build-context "lts-snapshots=$$snapshots" -t "$(DOCKER_ORG)/jenkinsio" .
 
 docker_run:
 	docker run -it --rm -p 4242:80 $(DOCKER_ORG)/jenkinsio
@@ -61,40 +116,37 @@ docker_push:
 
 
 # Handling dependencies
-depends: $(BUILD_DIR)/ruby $(BUILD_DIR)/node
+depends: $(BUILD_DIR)/node
 
 # Update dependencies to latest within the allowed version ranges.
 # When we update we also clean to ensure build output includes only dependencies.
-update: clean depends
-	./scripts/ruby bundle update
+update: clean
+	$(MAKE) depends
 	./scripts/node npm update
 
 # When we pull dependencies, also pull docker image.
 # Without this, images can get stale and out of sync from CI system.
-# If the dev deletes vendor/gems independent of other changes, the build reinstalls it.
-$(BUILD_DIR)/ruby: Gemfile Gemfile.lock scripts/ruby vendor/gems | $(OUTPUT_DIR)
-	./scripts/ruby pull
-	./scripts/ruby bundle config set --local path 'vendor/gems'
-	./scripts/ruby bundle install
-	@touch $(BUILD_DIR)/ruby
+# The bind-mounted node_modules can also be replaced by an install on another platform.
+$(BUILD_DIR)/node: package.json package-lock.json scripts/node node_modules node-deps-check | $(BUILD_DIR)
+	@if [ -n "$(filter-out node-deps-check,$?)" ] || \
+		! ./scripts/node node --input-type=module -e 'await import("rolldown")' >/dev/null 2>&1; then \
+		echo "Installing Node dependencies for the active runtime"; \
+		./scripts/node pull && \
+		./scripts/node npm ci --include=dev --include=optional && \
+		./scripts/node node --input-type=module -e 'await import("rolldown")' && \
+		touch "$@"; \
+	fi
 
-# When we pull dependencies, also pull docker image.
-# Without this, images can get stale and out of sync from CI system.
-# If the dev deletes node_modules independent of other changes, the build reinstalls it.
-$(BUILD_DIR)/node: package.json package-lock.json scripts/node node_modules | $(OUTPUT_DIR)
-	./scripts/node pull
-	./scripts/node npm ci
-	@touch $(BUILD_DIR)/node
+node-deps-check:
 
-assets: $(BUILD_DIR)/assets
+assets: $(BUILD_DIR)/node
+	$(MAKE) stage-assets
 
-$(BUILD_DIR)/assets: $(BUILD_DIR)/node $(shell find . -ipath "./node_modules/*" -not -path "./node_modules/.cache/*")
+stage-assets:
 	@mkdir -p $(FONTS_DIR)
 	@mkdir -p $(ASSETS_DIR)
-	@for f in $(shell find node_modules \( -iname "*.eot" -o -iname "*.woff" -o -iname "*.ttf" \) -not -path "./node_modules/.cache/*"); do \
-		echo "Copying $$f into $(FONTS_DIR)"; \
-		cp $$f $(FONTS_DIR); \
-	done;
+	@find node_modules -type f \( -iname "*.eot" -o -iname "*.woff" -o -iname "*.ttf" \) \
+		-not -path "node_modules/.cache/*" -exec cp {} "$(FONTS_DIR)" \;
 	@for d in bootstrap jquery '@popperjs/core'; do \
 		echo "Copying node_modules/$$d/dist/* into $(ASSETS_DIR)/$$d/"; \
 		mkdir -p $(ASSETS_DIR)/$$d; \
@@ -102,19 +154,20 @@ $(BUILD_DIR)/assets: $(BUILD_DIR)/node $(shell find . -ipath "./node_modules/*" 
 	done;
 	mkdir -p $(ASSETS_DIR)/anchor-js/
 	cp node_modules/anchor-js/*.js $(ASSETS_DIR)/anchor-js/
-	@touch $(BUILD_DIR)/assets
 
 #-----------------------------------------------------#
 
 
 # Archive tasks
 #-----------------------------------------------------#
+## Generate and archive the configured site output.
 archive: generate
-	mkdir -p $(BUILD_DIR)/archives
-	(cd $(BUILD_DIR) && \
-		rm -f archives/jenkins.io-$(VERSION).zip && \
-		ln -f -s _site jenkins.io-$(VERSION) && \
-		zip --quiet -r archives/jenkins.io-$(VERSION).zip jenkins.io-$(VERSION))
+	@mkdir -p "$(BUILD_DIR)/archives"
+	@stage=$$(mktemp -d "$(BUILD_DIR)/archive.XXXXXXXX") && \
+		trap 'rm -f "$$stage/jenkins.io-$(VERSION)" "$$stage/site.zip"; rmdir "$$stage"' EXIT && \
+		ln -s "$(abspath $(OUTPUT_DIR))" "$$stage/jenkins.io-$(VERSION)" && \
+		(cd "$$stage" && zip --quiet -r site.zip "jenkins.io-$(VERSION)" -x '*/.jenkins-site-output.json') && \
+		mv "$$stage/site.zip" "$(BUILD_DIR)/archives/jenkins.io-$(VERSION).zip"
 #-----------------------------------------------------#
 
 ## Check for typos.
@@ -126,7 +179,7 @@ check:
 # Miscellaneous tasks
 #-----------------------------------------------------#
 # Build targets for directories.
-$(OUTPUT_DIR) node_modules vendor/gems content/_tmp:
+$(sort $(BUILD_DIR) node_modules content/_tmp):
 	mkdir -p $@
 
 ## Remove all build output and dependencies in preparation for a full rebuild, but leave any changed or untracked files alone.
@@ -139,5 +192,6 @@ help:
 
 #-----------------------------------------------------#
 
-.PHONY: all archive assets clean depends \
-		fetch fetch-reset generate prepare run update help
+.PHONY: all archive assets stage-assets check check-broken-links clean depends \
+		docker_build docker_run docker_push fetch fetch-reset generate prepare real_generate run update help \
+		site-baseline site-build site-antora site-nginx site-react site-preview site-stage site-check site-audit release-candidate node-deps-check
