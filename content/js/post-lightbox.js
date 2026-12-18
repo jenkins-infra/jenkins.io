@@ -1,0 +1,255 @@
+// Click an image in a blog post to view it full size in a lightbox.
+// The image zooms between the post and the lightbox using FLIP: the enlarged copy
+// is laid out at its final size, then transformed so it starts (or ends) exactly
+// over the original. The original's position is read every frame, so the zoom
+// stays on target even while the page scrolls.
+// <picture> elements are copied whole, so light/dark variants follow the active theme.
+document.addEventListener("DOMContentLoaded", () => {
+  const images = document.querySelectorAll(
+    ".blog-content .imageblock img, .blog-content .app-post-page__carousel img",
+  );
+  if (images.length === 0) {
+    return;
+  }
+
+  const dialog = document.createElement("dialog");
+  dialog.className = "app-lightbox";
+  dialog.setAttribute("aria-label", "Enlarged image");
+  document.body.appendChild(dialog);
+
+  const duration = 300;
+  const ease = (t) => 1 - Math.pow(1 - t, 4);
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  let source = null; // the image in the post
+  let enlarged = null; // its copy in the lightbox
+  let layout = null; // the copy's untransformed position in the lightbox
+  let state = "closed"; // closed, opening, open, or closing
+  let frame = null;
+
+  const setVar = (name, value) => dialog.style.setProperty(name, value);
+
+  // Move the copy so it covers the given rect, by transforming it from its layout position.
+  const coverRect = (rect) => {
+    const x = rect.left - layout.left;
+    const y = rect.top - layout.top;
+    const scaleX = rect.width / layout.width;
+    const scaleY = rect.height / layout.height;
+    enlarged.style.transform = `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})`;
+  };
+
+  // Animate the copy between two rects (read every frame) and fade the backdrop.
+  const animate = ({ from, to, fromBackdrop, toBackdrop }, done) => {
+    cancelAnimationFrame(frame);
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const start = performance.now();
+
+    const step = (now) => {
+      const t = reduceMotion ? 1 : Math.min((now - start) / duration, 1);
+      const e = ease(t);
+      const a = from();
+      const b = to();
+      coverRect({
+        left: lerp(a.left, b.left, e),
+        top: lerp(a.top, b.top, e),
+        width: lerp(a.width, b.width, e),
+        height: lerp(a.height, b.height, e),
+      });
+      setVar("--app-lightbox-backdrop", lerp(fromBackdrop, toBackdrop, e));
+      if (t < 1) {
+        frame = requestAnimationFrame(step);
+      } else {
+        done();
+      }
+    };
+    frame = requestAnimationFrame(step);
+  };
+
+  const open = async (image) => {
+    if (state !== "closed") {
+      return;
+    }
+    state = "opening";
+    source = image;
+
+    const picture = image.closest("picture");
+    const copy = (picture || image).cloneNode(true);
+    enlarged = copy.tagName === "IMG" ? copy : copy.querySelector("img");
+    enlarged.classList.remove("app-lightbox__trigger");
+    enlarged.removeAttribute("tabindex");
+    enlarged.removeAttribute("role");
+    // Make sure it has its size before it is measured.
+    await enlarged.decode().catch(() => {});
+
+    dialog.classList.add("app-lightbox--animating");
+    setVar("--app-lightbox-backdrop", 0);
+    setVar("--app-lightbox-scale", 1);
+    dialog.replaceChildren(copy);
+    dialog.showModal();
+    layout = enlarged.getBoundingClientRect();
+    coverRect(source.getBoundingClientRect());
+    source.style.visibility = "hidden";
+
+    animate(
+      {
+        from: () => source.getBoundingClientRect(),
+        to: () => layout,
+        fromBackdrop: 0,
+        toBackdrop: 1,
+      },
+      () => {
+        enlarged.style.transform = "";
+        dialog.classList.remove("app-lightbox--animating");
+        state = "open";
+      },
+    );
+  };
+
+  // Scrolling shrinks the image and fades the backdrop with the trackpad or
+  // finger, and closes it once scrolled far enough. A short scroll springs back.
+  // The page keeps scrolling behind the lightbox while it closes.
+  const closeDistance = 80;
+  let offset = 0;
+  let settleTimer = null;
+
+  const close = () => {
+    if (state !== "open" && state !== "opening") {
+      return;
+    }
+    state = "closing";
+    clearTimeout(settleTimer);
+    offset = 0;
+
+    cancelAnimationFrame(frame);
+
+    // Start from wherever the copy is now, including any shrink from scrolling.
+    const startRect = enlarged.getBoundingClientRect();
+    const startBackdrop = parseFloat(getComputedStyle(dialog, "::backdrop").opacity);
+    const endRect = source.getBoundingClientRect();
+
+    // The page may still be scrolling (trackpad momentum), and the browser scrolls
+    // on its own thread. A fixed overlay would lag a frame behind the page, so the
+    // closing zoom runs on a copy placed in the page itself, which scrolls in step
+    // with the original. Page coordinates don't change as the page scrolls.
+    const ghost = document.createElement("div");
+    ghost.className = "app-lightbox__ghost";
+    ghost.append(enlarged.closest("picture") || enlarged);
+    enlarged.style.transform = "";
+    Object.assign(ghost.style, {
+      left: `${startRect.left + window.scrollX}px`,
+      top: `${startRect.top + window.scrollY}px`,
+      width: `${startRect.width}px`,
+      height: `${startRect.height}px`,
+    });
+
+    const scrim = document.createElement("div");
+    scrim.className = "app-lightbox__scrim";
+    scrim.style.opacity = startBackdrop;
+
+    document.body.append(scrim, ghost);
+    dialog.close();
+    dialog.replaceChildren();
+    dialog.classList.remove("app-lightbox--animating", "app-lightbox--dragging");
+    dialog.style.removeProperty("--app-lightbox-backdrop");
+    dialog.style.removeProperty("--app-lightbox-scale");
+
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const timing = {
+      duration: reduceMotion ? 0 : duration,
+      easing: "cubic-bezier(0.25, 1, 0.5, 1)",
+      fill: "forwards",
+    };
+    const x = endRect.left - startRect.left;
+    const y = endRect.top - startRect.top;
+    const scaleX = endRect.width / startRect.width;
+    const scaleY = endRect.height / startRect.height;
+    scrim.animate([{ opacity: startBackdrop }, { opacity: 0 }], timing);
+    ghost
+      .animate(
+        [
+          { transform: "none" },
+          { transform: `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})` },
+        ],
+        timing,
+      )
+      .finished.finally(() => {
+        source.style.visibility = "";
+        ghost.remove();
+        scrim.remove();
+        enlarged = null;
+        state = "closed";
+      });
+  };
+
+  // Close on click anywhere or on Esc.
+  dialog.addEventListener("click", close);
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+
+  const moveBy = (delta) => {
+    if (state !== "open") {
+      return;
+    }
+    offset += delta;
+    const progress = Math.min(Math.abs(offset) / closeDistance, 1);
+    dialog.classList.add("app-lightbox--dragging");
+    setVar("--app-lightbox-scale", 1 - progress * 0.1);
+    setVar("--app-lightbox-backdrop", 1 - progress);
+    clearTimeout(settleTimer);
+    if (progress === 1) {
+      close();
+      return;
+    }
+    settleTimer = setTimeout(() => {
+      offset = 0;
+      dialog.classList.remove("app-lightbox--dragging");
+      setVar("--app-lightbox-scale", 1);
+      setVar("--app-lightbox-backdrop", 1);
+    }, 150);
+  };
+
+  dialog.addEventListener("wheel", (event) => moveBy(event.deltaY), {
+    passive: true,
+  });
+
+  let touchY = null;
+  dialog.addEventListener("touchstart", (event) => {
+    touchY = event.touches[0].clientY;
+  });
+  dialog.addEventListener(
+    "touchmove",
+    (event) => {
+      if (touchY === null) {
+        return;
+      }
+      const y = event.touches[0].clientY;
+      moveBy(touchY - y);
+      touchY = y;
+    },
+    { passive: true },
+  );
+  dialog.addEventListener("touchend", () => {
+    touchY = null;
+  });
+
+  images.forEach((image) => {
+    // Images that already link somewhere keep their link.
+    if (image.closest("a")) {
+      return;
+    }
+
+    image.classList.add("app-lightbox__trigger");
+    image.tabIndex = 0;
+    image.setAttribute("role", "button");
+
+    image.addEventListener("click", () => open(image));
+    image.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        open(image);
+      }
+    });
+  });
+});
