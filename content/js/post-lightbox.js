@@ -234,22 +234,43 @@ document.addEventListener("DOMContentLoaded", () => {
     touchY = null;
   });
 
-  images.forEach((image) => {
-    // Images that already link somewhere keep their link.
-    if (image.closest("a")) {
-      return;
-    }
+  // On phones, images already fill the screen and pinch-to-zoom does the job,
+  // so the lightbox is only offered above the site's 768px breakpoint.
+  const enabled = window.matchMedia("(min-width: 769px)");
 
-    image.classList.add("app-lightbox__trigger");
-    image.tabIndex = 0;
-    image.setAttribute("role", "button");
+  // Images that already link somewhere keep their link.
+  const triggers = [...images].filter((image) => !image.closest("a"));
 
-    image.addEventListener("click", () => open(image));
+  triggers.forEach((image) => {
+    image.addEventListener("click", () => {
+      if (enabled.matches) {
+        open(image);
+      }
+    });
     image.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
+      if (enabled.matches && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
         open(image);
       }
     });
   });
+
+  const update = () => {
+    triggers.forEach((image) => {
+      if (enabled.matches) {
+        image.classList.add("app-lightbox__trigger");
+        image.tabIndex = 0;
+        image.setAttribute("role", "button");
+      } else {
+        image.classList.remove("app-lightbox__trigger");
+        image.removeAttribute("tabindex");
+        image.removeAttribute("role");
+      }
+    });
+    if (!enabled.matches && state === "open") {
+      close();
+    }
+  };
+  update();
+  enabled.addEventListener("change", update);
 });
