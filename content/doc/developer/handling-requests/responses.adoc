@@ -9,3 +9,154 @@ references:
 - url: https://javadoc.jenkins.io/component/stapler/org/kohsuke/stapler/interceptor/RespondSuccess.html
   title: RespondSuccess Javadoc
 ---
+
+Stapler web methods in Jenkins can respond to HTTP requests by returning or throwing an `staplerdoc:org.kohsuke.stapler.HttpResponse[HttpResponse]`, using factory helpers in `jenkinsdoc:hudson.util.HttpResponses[HttpResponses]`, annotating `void` methods with `@RespondSuccess`, or writing directly to `StaplerResponse2`.
+
+== Returning or Throwing `HttpResponse`
+
+Returning an `HttpResponse` decouples web method logic from servlet `PrintWriter` / `OutputStream` plumbing and makes methods straightforward to unit test.
+Many factory methods in `HttpResponses` return an `HttpResponseException` (a `RuntimeException` implementing `HttpResponse`), so you can either `return` or `throw` them from helper methods:
+
+[source,java]
+----
+import hudson.util.HttpResponses;
+import jenkins.model.Jenkins;
+import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.GET;
+
+@GET
+public HttpResponse doGreeting(@QueryParameter(fixEmpty = true) String name) {
+    Jenkins.get().checkPermission(Jenkins.READ);
+    if (name == null) {
+        return HttpResponses.errorWithoutStack(400, "Missing 'name' query parameter"); // <1>
+    }
+    return HttpResponses.plainText("Hello, " + name + "!"); // <2>
+}
+----
+<1> Sends HTTP `400` with a short error message without exposing a Java stack trace in the response.
+<2> Sends HTTP `200` with `Content-Type: text/plain;charset=UTF-8`.
+
+=== Common `HttpResponses` Factory Methods
+
+`hudson.util.HttpResponses` extends `staplerdoc:org.kohsuke.stapler.HttpResponses[org.kohsuke.stapler.HttpResponses]` and provides factories for the most frequent response types:
+
+* **Status codes and errors:**
+  * `HttpResponses.ok()` — HTTP `200 OK` empty response.
+  * `HttpResponses.notFound()` — HTTP `404 Not Found`.
+  * `HttpResponses.forbidden()` — HTTP `403 Forbidden`.
+  * `HttpResponses.status(int code)` — empty response with a custom HTTP status code.
+  * `HttpResponses.error(int code, String message)` / `HttpResponses.errorWithoutStack(int code, String message)` — error status response.
+* **Text and HTML:**
+  * `HttpResponses.plainText(String text)` (or `HttpResponses.text(String text)`) — `text/plain` response.
+  * `HttpResponses.html(String literalHtml)` — literal HTML response (escape any user-controlled values before passing them in to prevent XSS).
+* **JSON:**
+  * `HttpResponses.okJSON()`, `HttpResponses.okJSON(JSONObject data)`, `HttpResponses.okJSON(Map<?, ?> data)` — JSON `200 OK` responses.
+  * `HttpResponses.errorJSON(String message)` — JSON error payload.
+  * See link:/doc/developer/handling-requests/json/[Expose HTTP API with JSON content] for `JsonHttpResponse` and testing examples with `JenkinsRule`.
+* **Static files and resources:**
+  * `HttpResponses.staticResource(File f)` / `HttpResponses.staticResource(URL resource)` — serves a file or classpath resource with appropriate headers.
+
+=== Redirects and View Forwarding
+
+For navigation after form submissions or actions, `HttpResponses` provides redirect and view-forwarding helpers:
+
+[source,java]
+----
+import hudson.util.HttpResponses;
+import jenkins.model.Jenkins;
+import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.POST;
+
+@POST
+public HttpResponse doSaveAndRedirect(@QueryParameter String mode) {
+    Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+    if ("preview".equals(mode)) {
+        return HttpResponses.forwardToView(this, "preview") // <1>
+                .with("savedMode", mode);
+    }
+    return HttpResponses.redirectViaContextPath("manage"); // <2>
+}
+----
+<1> Forwards to the `preview.jelly` (or `preview.groovy`) view of `this` object, exposing `+${savedMode}+` to the view.
+<2> Redirects to `<jenkins-context>/manage`. Other helpers include `HttpResponses.redirectToDot()` (redirect to `.`), `HttpResponses.redirectTo(url)`, and `HttpResponses.forwardToPreviousPage()` (redirect back to `Referer`).
+
+IMPORTANT: When redirecting to an external domain after a form submission, HTTP `302` redirects (`HttpRedirect` / `HttpResponses.redirectTo(...)`) can be blocked by browser `form-action` Content Security Policy rules.
+On Jenkins 2.550 and newer, use `jenkinsdoc:jenkins.util.ClientHttpRedirect[ClientHttpRedirect]` or `HttpResponses.clientRedirectTo(url)` instead; see link:/doc/developer/security/csp/#redirecting-to-a-different-domain-in-response-to-a-form-submission[Content Security Policy guidance].
+
+== Implementing a Custom `HttpResponse`
+
+When you need full control over response headers, status codes, or binary streaming (for example, file downloads), implement `HttpResponse` directly using `generateResponse(StaplerRequest2 req, StaplerResponse2 rsp, Object node)`:
+
+[source,java]
+----
+import jakarta.servlet.ServletException;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import jenkins.model.Jenkins;
+import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.StaplerResponse2;
+import org.kohsuke.stapler.verb.GET;
+
+@GET
+public HttpResponse doDownloadCsv() {
+    Jenkins.get().checkPermission(Jenkins.READ);
+    return new HttpResponse() { // <1>
+        @Override
+        public void generateResponse(StaplerRequest2 req, StaplerResponse2 rsp, Object node)
+                throws IOException, ServletException {
+            rsp.setStatus(200);
+            rsp.setContentType("text/csv;charset=UTF-8");
+            rsp.setHeader("Content-Disposition", "attachment; filename=\"report.csv\"");
+            byte[] payload = "name,status\nbuild-1,SUCCESS\n".getBytes(StandardCharsets.UTF_8);
+            rsp.getOutputStream().write(payload);
+        }
+    };
+}
+----
+<1> `HttpResponse` provides `default` overloads for Jakarta EE (`StaplerRequest2` / `StaplerResponse2`) and legacy `javax.servlet`, so implement it as a class or anonymous class overriding `generateResponse(StaplerRequest2, StaplerResponse2, Object)`.
+
+== Using `@RespondSuccess` on `void` Methods
+
+Annotating a `void` web method with `staplerdoc:org.kohsuke.stapler.interceptor.RespondSuccess[@RespondSuccess]` signals that normal completion returns an empty HTTP `200 OK` response (`HttpResponses.ok()`), while exceptions still propagate as error responses:
+
+[source,java]
+----
+import jenkins.model.Jenkins;
+import org.kohsuke.stapler.interceptor.RespondSuccess;
+import org.kohsuke.stapler.verb.POST;
+
+@POST
+@RespondSuccess
+public void doTriggerCleanup() {
+    Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+    // Perform cleanup; Stapler returns HTTP 200 OK if no exception is thrown
+}
+----
+
+NOTE: Returning `HttpResponses.ok()` explicitly as `HttpResponse` is often preferred for new code because it makes the return contract explicit and satisfies Jenkins's `SECURITY-595` routability rules via the `HttpResponse` return type.
+
+== Writing Directly to `StaplerResponse2`
+
+For `void` web methods that stream output incrementally (for example, large logs or chunked output), accept `StaplerResponse2` directly and write to `rsp.getWriter()` or `rsp.getOutputStream()`:
+
+[source,java]
+----
+import java.io.IOException;
+import java.io.PrintWriter;
+import jenkins.model.Jenkins;
+import org.kohsuke.stapler.StaplerResponse2;
+import org.kohsuke.stapler.verb.GET;
+
+@GET
+public void doStreamLog(StaplerResponse2 rsp) throws IOException {
+    Jenkins.get().checkPermission(Jenkins.READ);
+    rsp.setContentType("text/plain;charset=UTF-8");
+    try (PrintWriter writer = rsp.getWriter()) {
+        writer.println("Line 1: Starting");
+        writer.println("Line 2: Completed");
+    }
+}
+----
