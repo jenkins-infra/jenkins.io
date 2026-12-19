@@ -56,7 +56,9 @@ node('docker&&linux') {
         * something is very wrong
         */
         timeout(60) {
-            sh '''#!/usr/bin/env bash
+            // Use the tools installed in the agents like on infra.ci.jenkins.io
+            withEnv(['USE_LOCAL_NODE=true', 'USE_LOCAL_RUBY=true']) {
+                sh '''#!/usr/bin/env bash
                 set -o errexit
                 set -o nounset
                 set -o pipefail
@@ -71,6 +73,7 @@ node('docker&&linux') {
                     exit 1
                 fi
                 '''
+            }
         }
     }
 
