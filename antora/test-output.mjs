@@ -25,6 +25,7 @@ for (const { label, line, home, patches, routes: listing } of routes.lines) {
     assert.ok(!pages.has(page) && page.startsWith(home), page)
     pages.add(page)
     assert.ok(existsSync(join(output, page, 'index.html')), page)
+    assert.doesNotMatch(html(page), /:(?:notitle|sectanchors|hide-uri-scheme):/, `Leaked header attributes in ${page}`)
   }
   const sidebar = html(home).match(/<details class="navigation" open>([\s\S]*?)<\/aside>/)?.[1]
   assert.ok(sidebar, `Missing sidebar for ${line}`)
@@ -81,6 +82,7 @@ assert.ok(dockerHtml.includes(`jenkins\/jenkins:${latest.line}.1`), 'Missing pin
 assert.match(dockerHtml, /<h2 id="installing-docker">/)
 assert.match(dockerHtml, /<h3 id="on-macos-and-linux">/)
 assert.doesNotMatch(html(latest.routes['book/installing/kubernetes/']), /Unresolved include directive/)
+assert.match(html(latest.routes['book/managing/groovy-hook-scripts/']), /This page is a work in progress\./)
 assert.match(html(latest.routes['tutorials/']), /<h1>Tutorials overview<\/h1>/)
 const tutorial = html(latest.routes['tutorials/build-a-cpp-app-with-jenkins/'])
 assert.match(tutorial, /<h2 id="prerequisites">/)
