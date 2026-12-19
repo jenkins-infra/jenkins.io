@@ -13,3 +13,66 @@ ifdef::backend-html5[]
 endif::[]
 
 = Administering Jenkins on Kubernetes
+
+Running Jenkins on Kubernetes separates the long-lived controller from ephemeral build workloads, allowing build capacity to scale elastically on demand while keeping controller configuration declarative and reproducible.
+
+== Deployment architecture
+
+A production Kubernetes setup pairs a single-replica controller with ephemeral agent Pods:
+
+* **Controller workload (`StatefulSet` / `Deployment`):** Because Jenkins stores active job state and build history on a local filesystem (`$JENKINS_HOME`), run **at most one controller replica** (`replicas: 1`) backed by a `PersistentVolumeClaim` (`ReadWriteOnce` block storage such as EBS, PD, or Ceph RBD). Never attach a single `$JENKINS_HOME` volume to multiple concurrent active controllers.
+* **Official Jenkins Helm chart:** The community-maintained link:https://github.com/jenkinsci/helm-charts/tree/main/charts/jenkins[Jenkins Helm chart] (`jenkins/jenkins`) provisions the controller `StatefulSet`, RBAC roles, `Service`, `ConfigMap` mounts for JCasC, plugin installation init containers, and optional `Ingress` and `NetworkPolicy` resources.
+* **Ephemeral agents via the Kubernetes plugin:** Configure the link:https://plugins.jenkins.io/kubernetes/[Kubernetes plugin] so each build dynamically spawns a dedicated agent Pod (with a `jnlp` inbound-agent container alongside toolchain sidecars such as Maven, Node, or Python) and terminates it when the build finishes. Agents connect back either over WebSocket (recommended when behind HTTPS Ingress) or the cluster service TCP port (`50000`).
+
+See link:/doc/book/installing/kubernetes/[Installing Jenkins on Kubernetes] for initial cluster setup walkthroughs.
+
+== Immutable configuration with JCasC and plugins
+
+Manage controller upgrades cleanly by treating controller configuration and plugins as versioned code rather than manual UI edits:
+
+* **Pin plugins cleanly:** Maintain an explicit plugin list (or let the Helm chart's `controller.installPlugins` init container resolve pinned versions via `jenkins-plugin-cli`) so plugin updates are reviewed and repeatable across environments.
+* **Drive configuration with JCasC:** Mount YAML files via the link:https://plugins.jenkins.io/configuration-as-code/[Configuration as Code (JCasC)] plugin (`CASC_JENKINS_CONFIG`) to configure security realms, authorization, Kubernetes cloud Pod templates, and global tools automatically on startup (see link:/doc/book/managing/casc/[Configuration as Code]).
+
+[source,yaml]
+----
+# Helm values snippet for reproducible controller configuration
+controller:
+  image:
+    repository: jenkins/jenkins
+    tag: "lts-jdk21"
+  numExecutors: 0 # <1>
+  installPlugins:
+    - kubernetes
+    - configuration-as-code
+    - matrix-auth
+  JCasC:
+    defaultConfig: true
+    configScripts:
+      security-settings: |
+        jenkins:
+          disableRememberMe: true
+          remotingSecurity:
+            enabled: true
+----
+<1> Keep built-in controller executors at `0` so all builds execute in isolated Kubernetes agent Pods.
+
+== Sizing, probes, and graceful shutdown
+
+Kubernetes schedules and restarts Pods based on resource guarantees and health probes—tune them to match JVM behavior and controller startup time:
+
+* **CPU, memory, and container-aware heap sizing:** Always set `resources.requests` and `resources.limits` with sufficient memory headroom above the JVM heap for metaspace, off-heap buffers, and native Git operations. Pass `-XX:MaxRAMPercentage=70.0` (rather than hardcoded `-Xmx` flags) in `JAVA_OPTS` so the JVM scales heap size cleanly with container memory limits.
+* **Startup, readiness, and liveness probes:** Configure `startupProbe` (checking HTTP `GET /login`, or `${jenkinsUriPrefix}/login` if prefixed) with enough `failureThreshold` and `periodSeconds` to accommodate plugin loading and JCasC application on large controllers. Set `readinessProbe` and `livenessProbe` on `/login` so traffic is routed only when Jenkins is responsive without prematurely killing slow initial boots.
+* **Graceful shutdown:** Increase `terminationGracePeriodSeconds` (for example, `60` or higher) and configure `PreStop` or `quietDown` workflows during maintenance so in-flight build state and queue persistence finish cleanly before `SIGKILL`.
+
+== Security and RBAC
+
+* **Least-privilege RBAC:** Bind the controller Pod to a dedicated `ServiceAccount` using a namespace-scoped `Role` and `RoleBinding` limited to managing agent Pods, Secrets, or ConfigMaps needed for builds—avoid `cluster-admin`. Set `rbac.readSecrets: false` unless explicitly required.
+* **Non-root container security:** Run the controller and agent containers as non-root (`runAsUser: 1000`, `fsGroup: 1000`, `allowPrivilegeEscalation: false`, dropping unused Linux capabilities).
+* **Secrets management:** Store external credentials and JCasC secret substitutions (`${SECRET_NAME}`) in Kubernetes `Secrets` (or sync them from Vault / cloud secret managers via External Secrets Operator) rather than committing plaintext credentials into `values.yaml`.
+* **Network isolation and Ingress TLS:** Restrict controller-to-agent and external traffic with Kubernetes `NetworkPolicy` rules, terminate TLS at your `Ingress` controller (forwarding `X-Forwarded-Proto` and `X-Forwarded-Host`), and follow the controller hardening practices in link:/doc/book/security/securing-jenkins/[Securing Jenkins].
+
+== Backups, upgrades, and observability
+
+* **Backups:** Schedule regular snapshots of the controller `PersistentVolume` alongside periodic logical backups of `$JENKINS_HOME` (job configs, secrets, and encryption keys); see link:/doc/book/system-administration/backing-up/[Backing-up/Restoring Jenkins].
+* **Upgrades:** Because Jenkins core uses a single-writer `$JENKINS_HOME`, use **Recreate** update semantics (terminate the old controller Pod before starting the new version) rather than simultaneous multi-replica rolling pods. Test image and plugin upgrades first against a staging clone with your JCasC bundle.
+* **Observability:** Install the link:https://plugins.jenkins.io/prometheus/[Prometheus metrics] plugin to scrape JVM, executor queue, and build metrics (`/prometheus/`), and forward container `stdout`/`stderr` logs to your cluster log aggregator (see link:/doc/book/system-administration/monitoring/[Monitoring Jenkins]).
