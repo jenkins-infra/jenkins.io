@@ -1,0 +1,152 @@
+---
+layout: section
+title: Notifying Users
+---
+ifdef::backend-html5[]
+:description:
+:author:
+:sectanchors:
+:toc:
+:hide-uri-scheme:
+endif::[]
+
+= Notifying Users
+
+Jenkins can tell people when a job changes state: a passing job starts to fail, a job becomes unstable because of test failures, or a broken job is fixed.
+This page describes the common ways to send those notifications by email, to a chat channel, or to a desktop or wall display.
+
+This page is about the results of builds.
+To watch the health of the Jenkins controller itself, such as memory use or disconnected agents, see link:/doc/book/system-administration/monitoring/[Monitoring Jenkins].
+
+== Choosing when to notify
+
+Sending a message for every build quickly turns into noise.
+Most teams only want to hear about changes: when a job breaks, and when it is fixed again.
+The link:/doc/book/glossary/#build-status[build status] of a run is one of `SUCCESS`, `UNSTABLE`, `FAILURE`, `NOT_BUILT`, or `ABORTED`, and the tools below let you react to a status or to the change from the previous run.
+
+In a Pipeline, the conditions of the Declarative link:/doc/book/pipeline/syntax/#post[`post` section] cover the common cases:
+
+`regression`:: The run has a worse result than the previous completed run, for example a failure after a successful or unstable run.
+`fixed`:: The run is successful, and the previous run failed or was unstable.
+`changed`:: The run has a different status than the previous run.
+The first run of a job has no previous run, so `changed` runs for it as well.
+`failure`, `unstable`:: The run has that status, whatever the previous run was.
+
+The examples on this page use these conditions.
+
+== Email
+
+=== Mailer plugin
+
+The plugin:mailer[Mailer plugin] sends plain email notifications.
+Configure the SMTP server in the *E-mail Notification* section of *Manage Jenkins > System*, and set the *System Admin e-mail address* under *Jenkins Location*, which is used as the sender.
+
+In a freestyle project, add the *E-mail Notification* post-build action and list the recipients.
+It sends a message when a build fails, when a build becomes unstable, and when a build is successful again after a failed or unstable build.
+Two options change who receives it and how often:
+
+* *Send e-mail for every unstable build* sends a message for each unstable build, not only for the first one after a successful build.
+* *Send separate e-mails to individuals who broke the build* also emails the users whose changes are part of the failing build.
+
+In a Pipeline, the `mail` step sends through the same SMTP settings.
+Call it inside the `post` conditions you need:
+
+[source,groovy]
+----
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            steps {
+                sh 'make'
+            }
+        }
+    }
+    post {
+        regression {
+            mail to: 'team@example.com',
+                 subject: "Build broke: ${currentBuild.fullDisplayName}",
+                 body: "See ${env.BUILD_URL}"
+        }
+        fixed {
+            mail to: 'team@example.com',
+                 subject: "Build fixed: ${currentBuild.fullDisplayName}",
+                 body: "See ${env.BUILD_URL}"
+        }
+    }
+}
+----
+
+=== Email Extension plugin
+
+The plugin:email-ext[Email Extension plugin] gives more control over the content, the recipients, and the conditions of each message.
+Its SMTP settings are in the *Extended E-mail Notification* section of *Manage Jenkins > System*.
+
+In a freestyle project, add the *Editable Email Notification* post-build action and choose one or more triggers.
+The *Failure - 1st*, *Fixed*, and *Status Changed* triggers only fire when the result differs from the previous build, so the team hears about a broken build once instead of on every run.
+*Failure - Still* does the opposite and sends a message for every build that keeps failing, which suits a reminder rather than the first alert.
+Each trigger has its own list of recipients, which can include the *Culprits* (users with changes in the failing builds) and the *Developers* (users with changes in the current build).
+
+In a Pipeline, the `emailext` step sends the message, and `recipientProviders` adds recipients computed from the build:
+
+[source,groovy]
+----
+post {
+    failure {
+        emailext subject: "Failed: ${currentBuild.fullDisplayName}",
+                 body: "See ${env.BUILD_URL}",
+                 to: 'team@example.com',
+                 recipientProviders: [culprits(), requestor()]
+    }
+}
+----
+
+== Chat
+
+The plugin:slack[Slack Notification plugin] posts build results to a Slack channel.
+Configure the workspace and the credentials in the *Slack* section of *Manage Jenkins > System*.
+
+In a freestyle project, the *Slack Notifications* post-build action has a checkbox for each event, such as *Notify Every Failure*, *Notify Regression*, and *Notify Back To Normal*.
+In a Pipeline, call `slackSend` from a `post` condition:
+
+[source,groovy]
+----
+post {
+    changed {
+        slackSend channel: '#builds',
+                  color: currentBuild.currentResult == 'SUCCESS' ? 'good' : 'danger',
+                  message: "${env.JOB_NAME} ${env.BUILD_NUMBER} is now ${currentBuild.currentResult} (<${env.BUILD_URL}|Open>)"
+    }
+}
+----
+
+If Slack cannot be reached, `slackSend` logs an error and the build continues.
+Set `failOnError: true` to fail the build instead.
+
+Plugins for other chat and messaging services are listed under the link:https://plugins.jenkins.io/ui/search/?labels=notifier[notifier label] on the plugin site.
+
+== Desktop and wall displays
+
+=== Feeds
+
+Jenkins publishes Atom feeds of build results, which any feed reader can follow:
+
+* On a view, open the *More actions* menu below the list of jobs and choose *Atom feed*, then *All*, *Failures*, or *Latest builds*.
+The feeds are at `rssAll`, `rssFailed`, and `rssLatest` under the URL of the view, for example `https://jenkins.example.com/rssFailed`.
+* On a job, open the *More actions* menu of the *Builds* panel and choose *Atom feed for all* or *Atom feed for failures*.
+
+Add `?flavor=rss20` to a feed URL to get RSS 2.0 instead of Atom.
+
+=== Build status monitors
+
+Desktop build monitors read the status of jobs from a `cc.xml` file, a format that started with the CruiseControl CCTray client.
+Install the plugin:cctray-xml[CCtray XML plugin] to publish it at `/cc.xml/` for the jobs in the default view, or at `/view/<view name>/cc.xml/` for the jobs of one view.
+For all jobs, including those inside folders and multibranch Pipelines, use `/cc.xml/?recursive`.
+Clients that read this format include link:https://ccmenu.org/[CCMenu] for macOS and the link:https://nevergreen.io/[Nevergreen] web dashboard.
+They show the state of each job and notify you when it changes.
+
+=== Wall displays
+
+The plugin:build-monitor-plugin[Build Monitor View plugin] adds a *Build Monitor View* type of view.
+It shows the status of the selected jobs in large tiles, which suits a screen that the whole team can see.
+Create one from *New View* on the dashboard.
