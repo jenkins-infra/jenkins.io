@@ -1,0 +1,150 @@
+---
+layout: post
+title: "Archive a safe API contract report from a Jenkins Pipeline"
+tags:
+  - pipeline
+  - tutorials
+  - testing
+authors:
+  - mr-zhangbo
+description: "Gate a media API fixture in Jenkins and archive a small report without publishing the response body."
+note: "Guest post by Zhang Bo, maintainer of EasyDown."
+---
+
+A build can use a saved API response to check that its importer still understands the response shape.
+If that check fails, the full response body may be tempting to attach to the build.
+For a media API, the body can include temporary download URLs and metadata that readers of the job do not need.
+
+I maintain EasyDown, a paid API for media from supported public posts.
+The https://easydown.org/docs/en/api[EasyDown API documentation] describes one upstream an importer might use.
+The fixture below uses an application-owned shape with an `assets` array and a `kind` for each asset.
+
+== Keep the assertion separate from the artifact
+
+The checker reads a bounded fixture and returns a fixed reason code on failure.
+A successful report contains counts by media kind.
+Both branches write to a predictable file before the script exits.
+The Pipeline can display a failed check and still retain the small report for diagnosis.
+
+Save the fixture as `fixtures/lookup.json`.
+
+[source,json]
+----
+{
+  "assets": [
+    {
+      "kind": "video",
+      "url": "https://media.example.test/clip.mp4?signature=synthetic-value"
+    },
+    {"kind": "image"}
+  ]
+}
+----
+
+Save the checker as `ci/check_media_contract.py`.
+
+[source,python]
+----
+import json
+import sys
+from pathlib import Path
+
+MAX_BYTES = 64 * 1024
+KINDS = {"video", "image", "audio"}
+
+
+def inspect(path):
+    try:
+        with path.open("rb") as source:
+            raw = source.read(MAX_BYTES + 1)
+    except OSError:
+        return {"outcome": "failed", "reason": "fixture_unreadable"}
+
+    if len(raw) > MAX_BYTES:
+        return {"outcome": "failed", "reason": "fixture_too_large"}
+
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return {"outcome": "failed", "reason": "invalid_json"}
+
+    assets = payload.get("assets") if isinstance(payload, dict) else None
+    if not isinstance(assets, list):
+        return {"outcome": "failed", "reason": "invalid_assets"}
+
+    counts = dict.fromkeys(sorted(KINDS), 0)
+    for asset in assets:
+        kind = asset.get("kind") if isinstance(asset, dict) else None
+        if not isinstance(kind, str) or kind not in counts:
+            return {"outcome": "failed", "reason": "unsupported_kind"}
+        counts[kind] += 1
+
+    return {"outcome": "passed", "counts": counts}
+
+
+def main():
+    source, report_path = map(Path, sys.argv[1:])
+    report = inspect(source)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
+    return 0 if report["outcome"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+----
+
+== Archive the report even when the stage fails
+
+Use a Linux agent with Python 3 on its path.
+The stage runs the checker through `sh` and the `always` block archives its report.
+A nonzero exit from the checker still fails the stage.
+
+[source,groovy]
+----
+pipeline {
+    agent any
+
+    stages {
+        stage('Check media API contract') {
+            steps {
+                sh 'python3 ci/check_media_contract.py fixtures/lookup.json "audit/$BUILD_NUMBER/summary.json"'
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: "audit/${env.BUILD_NUMBER}/summary.json",
+                                     allowEmptyArchive: true,
+                                     onlyIfSuccessful: false
+                }
+            }
+        }
+    }
+}
+----
+
+The artifact path includes `BUILD_NUMBER` so a reused workspace doesn't pick up the report from the previous build.
+Only `summary.json` is archived.
+The `allowEmptyArchive` setting lets the stage keep its original failure if it fails before the checker can write a report.
+
+The example fixture produces the following report.
+
+[source,json]
+----
+{"counts": {"audio": 0, "image": 1, "video": 1}, "outcome": "passed"}
+----
+
+Change the first `kind` to `document`.
+The checker exits with status 1 and the file contains a fixed diagnosis.
+
+[source,json]
+----
+{"outcome": "failed", "reason": "unsupported_kind"}
+----
+
+== Extend the contract explicitly
+
+Add checks for fields your importer actually uses, such as integer durations or a stable asset ID.
+For each new check, decide what to put into the report separately from what to read from the input.
+A fixed reason code gives reviewers enough information to find the failed assertion without printing a signed URL.
+
+_I verified the checker and report contents locally with synthetic fixtures. AI assisted with drafting._
