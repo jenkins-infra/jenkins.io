@@ -6,4 +6,152 @@ references:
 - url: https://wiki.jenkins.io/display/JENKINS/Jenkins+Pieces+in+GitHub
   title: >
     Jenkins wiki: On Winstone
+- url: /doc/developer/initialization/embedded-container/
+  title: Embedded Winstone Container
+- url: /doc/book/managing/groovy-hook-scripts/
+  title: Groovy Hook Scripts
+- url: /doc/book/managing/system-properties/
+  title: Jenkins System Properties
 ---
+
+Jenkins startup follows a structured, asynchronous initialization sequence that takes a controller from a Java web application entry point to a ready state.
+Understanding this lifecycle helps plugin developers run setup or cleanup code at the right time without blocking servlet startup or reading uninitialized state.
+
+== Startup entry points
+
+Whether Jenkins starts standalone via `java -jar jenkins.war` or deploys inside an external Jakarta Servlet container, startup enters Jenkins core through `jenkinsdoc:hudson.WebAppMain[WebAppMain]`, the application's `jakarta.servlet.ServletContextListener`:
+
+. **Container bootstrap:** When run standalone, `executable.Main` unpacks the bundled link:/doc/developer/initialization/embedded-container/[embedded Winstone/Jetty container] and starts Jetty. When deployed in an external container (see link:/doc/book/installing/servlet-containers/[Other Servlet Containers]), the container loads `WEB-INF/web.xml` directly.
+. **Servlet context initialization:** The container invokes `jenkinsdoc:hudson.WebAppMain#contextInitialized(jakarta.servlet.ServletContextEvent)[WebAppMain#contextInitialized(...)]`.
+. **Environment checks and home directory resolution:** `WebAppMain` marks the JVM as a Jenkins controller JVM, resolves the Jenkins home directory (checking `JENKINS_HOME` and `HUDSON_HOME` via system properties and servlet context configuration, then environment variables, legacy `~/.hudson`, or default `~/.jenkins`), validates XStream reflection, Servlet API, Ant, and AWT prerequisites, and writes a boot-attempt marker file.
+. **Background initialization thread:** `WebAppMain` spawns a dedicated `"Jenkins initialization thread"` that constructs the `jenkinsdoc:jenkins.model.Jenkins[Jenkins]` singleton (`new Hudson(home, context)`). While this thread runs, HTTP requests receive a temporary loading page rather than timing out the servlet container.
+. **Ready transition:** Once construction finishes, `WebAppMain` publishes the `Jenkins` instance to the `ServletContext`, removes the boot-attempt marker, and calls `Jenkins.get().getLifecycle().onReady()` (`jenkinsdoc:hudson.lifecycle.Lifecycle[Lifecycle]`).
+
+If initialization throws an uncaught error, `WebAppMain` publishes an error page (`HudsonFailedToLoad` or a custom `BootFailure`) and triggers any configured `boot-failure` hook script (see link:/doc/book/managing/groovy-hook-scripts/[Groovy Hook Scripts]).
+
+== Initialization milestones (`InitMilestone`)
+
+During construction, `Jenkins` configures the `jenkinsdoc:hudson.init.InitStrategy[InitStrategy]`, creates core singletons such as `Queue` and secret keys, and runs an asynchronous dependency-ordered task graph (`Reactor`) across `jenkinsdoc:hudson.init.InitMilestone[InitMilestone]` stages.
+As each milestone completes, the next stage begins in the following order:
+
+.InitMilestone sequence in Jenkins core
+[cols="28%,72%",options="header",]
+|===
+|Milestone |State reached when attained
+
+|`STARTED`
+|Synthetic initial milestone reached immediately before any tasks run; used as the default `after` milestone for `@Initializer`.
+
+|`PLUGINS_LISTED`
+|All installed plugin metadata has been inspected and plugin dependency relationships have been determined.
+
+|`PLUGINS_PREPARED`
+|Plugin metadata is loaded and plugin classloaders are configured. At this point, `Jenkins` initializes the Guice `Injector` so dependency injection is available to subsequent tasks.
+
+|`PLUGINS_STARTED`
+|Plugins have started, extension points are loaded, and `Descriptor` instances are instantiated and initialized.
+
+|`EXTENSIONS_AUGMENTED`
+|All programmatically registered extension implementations have been added.
+
+|`SYSTEM_CONFIG_LOADED`
+|Core and plugin global system configurations have been loaded from disk (`@since 2.220`).
+
+|`SYSTEM_CONFIG_ADAPTED`
+|Loaded system configurations have been adapted or updated by plugins such as Configuration as Code (`@since 2.220`).
+
+|`JOB_LOADED`
+|All jobs, folders, and build records have been loaded from disk into the object model.
+
+|`JOB_CONFIG_ADAPTED`
+|Job configurations have been updated or migrated where required by plugins (`@since 2.220`). Runs before post-initialization Groovy scripts.
+
+|`COMPLETED`
+|Final initialization milestone; all reactor initializers—including link:/doc/book/managing/groovy-hook-scripts/[`init.groovy` and `init.groovy.d/*.groovy` scripts]—have completed.
+|===
+
+== Running startup tasks with `@Initializer`
+
+Plugins hook into startup milestones by annotating methods with `jenkinsdoc:hudson.init.Initializer[Initializer]`.
+At compile time, the annotation indexer adds these methods to `META-INF/services/annotations/hudson.init.Initializer`, allowing Jenkins to discover them during reactor execution.
+
+`@Initializer` supports two method forms:
+
+* **`public static` methods:** Can run at any milestone; Jenkins invokes them directly without instantiating the declaring class.
+* **Instance methods:** Supported when the declaring class is annotated with `@Extension` and the `@Initializer` specifies `after = InitMilestone.PLUGINS_PREPARED` (or a later milestone), after the Guice injector is initialized.
+
+Parameters declared on an `@Initializer` method (such as `Jenkins`) are injected automatically by Jenkins.
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import static hudson.init.InitMilestone.EXTENSIONS_AUGMENTED;
+import static hudson.init.InitMilestone.JOB_LOADED;
+
+import hudson.init.Initializer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import jenkins.model.Jenkins;
+
+public class SampleStartupHooks {
+
+    private static final Logger LOGGER = Logger.getLogger(SampleStartupHooks.class.getName());
+
+    @Initializer(
+        after = EXTENSIONS_AUGMENTED, // <1>
+        before = JOB_LOADED,
+        attains = "sample-cache-warmed", // <2>
+        fatal = false // <3>
+    )
+    public static void warmCaches(Jenkins jenkins) {
+        LOGGER.log(Level.FINE, "Preparing plugin caches for {0}", jenkins.getRootDir());
+    }
+
+    @Initializer(
+        after = JOB_LOADED,
+        requires = "sample-cache-warmed" // <4>
+    )
+    public static void verifyStartupState() {
+        LOGGER.fine("Jobs and plugin caches are ready");
+    }
+}
+----
+<1> `after` and `before` constrain execution between built-in `InitMilestone` constants (defaulting to `STARTED` and `COMPLETED`).
+<2> `attains` contributes to custom string milestone names (acting as a barrier for downstream initializers) when `InitMilestone` granularity is not enough.
+<3> `fatal` defaults to `true`, which aborts Jenkins startup on failure; set `fatal = false` for non-critical housekeeping tasks so a transient exception does not prevent the controller from booting.
+<4> `requires` declares custom string milestones that must complete before this method runs. You can also set `displayName` to a `Messages.properties` key to customize startup progress reporting.
+
+== Running shutdown tasks with `@Terminator`
+
+When the servlet container stops, `WebAppMain#contextDestroyed` runs `Jenkins#cleanUp()`, which notifies shutdown listeners, executes methods annotated with `jenkinsdoc:hudson.init.Terminator[Terminator]`, disconnects agents, persists the build queue, and releases loggers and classloaders.
+
+`@Terminator` mirrors `@Initializer` and orders tasks around `jenkinsdoc:hudson.init.TermMilestone[TermMilestone]` (`STARTED` and `COMPLETED`), plus optional `requires`, `attains`, and `displayName` attributes.
+Unlike `@Initializer`, exceptions thrown by `@Terminator` methods are never fatal (`TerminatorFinder#fatalOf` always returns `false`) so one plugin's cleanup error does not prevent other shutdown tasks from running.
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.init.TermMilestone;
+import hudson.init.Terminator;
+import java.util.logging.Logger;
+
+public class SampleShutdownHooks {
+
+    private static final Logger LOGGER = Logger.getLogger(SampleShutdownHooks.class.getName());
+
+    @Terminator(after = TermMilestone.STARTED, before = TermMilestone.COMPLETED) // <1>
+    public static void flushState() {
+        LOGGER.info("Flushing sample plugin state before shutdown");
+    }
+}
+----
+<1> `after` defaults to `TermMilestone.STARTED` and `before` defaults to `TermMilestone.COMPLETED`.
+
+== Safe practices during startup
+
+* **Do not call `Jenkins.get()` too early:** Avoid accessing `Jenkins.get()` inside static initializers (`static {}`), constructors of early extensions, or initializers running before `PLUGINS_PREPARED` / `EXTENSIONS_AUGMENTED`. During startup transitions or tests where the singleton might not exist yet, check `Jenkins.getInstanceOrNull()` or constrain your `@Initializer` with `after = JOB_LOADED`.
+* **Wait for the extensions and model you read:** Do not query `ExtensionList.lookup(...)` before `EXTENSIONS_AUGMENTED`, and do not inspect jobs, folders, or build records before `JOB_LOADED`; see link:/doc/developer/extensibility/[Extensibility] and link:/doc/developer/model/[Model].
+* **Keep `InitMilestone` constraints minimal and resilient:** Request only the earliest `after` milestone you actually need, keep initialization work fast, and set `fatal = false` unless a failure truly leaves the controller unusable.
+* **Separate controller startup from agent startup:** `@Initializer`, `@Terminator`, and Groovy `init.groovy.d` hooks run once in the controller JVM. To initialize state or run checks whenever an agent connects or disconnects, implement a `jenkinsdoc:hudson.slaves.ComputerListener[ComputerListener]` as described in link:/doc/developer/distributed-builds/[Distributed Builds].
