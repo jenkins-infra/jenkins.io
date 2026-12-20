@@ -5,6 +5,8 @@ summary: Why java -jar jenkins.war works
 references:
 - url: "https://github.com/jenkinsci/winstone/"
   title: "Winstone-Jetty on GitHub"
+- url: "https://github.com/jenkinsci/jenkins/blob/master/war/src/main/java/executable/Main.java"
+  title: "executable.Main in Jenkins core"
 ---
 
 Jenkins bundles *Winstone* as its default embedded servlet container, enabling Jenkins to run directly as a self-contained executable WAR file (`java -jar jenkins.war`) without deploying to an external servlet container.
@@ -20,12 +22,13 @@ After upstream development halted, maintaining a custom servlet implementation b
 
 == How Jenkins Integrates Winstone
 
-In Jenkins core, Winstone is packaged inside `jenkins.war` (configured in `war/pom.xml`) and bootstrapped through the `executable` package in the `war` module:
+In Jenkins core, Winstone is packaged inside `jenkins.war` as `executable/winstone.jar` (configured in `war/pom.xml`) and bootstrapped through the `executable` package in the `war` module:
 
-. Running `java -jar jenkins.war` invokes `executable.Main`.
-. `executable.Main` locates and extracts the bundled `winstone.jar` from the WAR archive and invokes `winstone.Launcher`.
-. Command-line arguments passed after `jenkins.war` are forwarded to Winstone, which extracts the web application, configures the Jetty listeners, and starts the servlet context.
-. Jetty initializes the Jenkins web application through `hudson.WebAppMain` (`jakarta.servlet.ServletContextListener`).
+. Running `java -jar jenkins.war` invokes link:https://github.com/jenkinsci/jenkins/blob/master/war/src/main/java/executable/Main.java[`executable.Main`].
+. Before delegating to Winstone, `executable.Main` processes Jenkins-specific flags itself—including `--paramsFromStdIn`, `--version`, `--extractedFilesFolder`, `--explodedWar`, `--pluginroot`, and `--enable-future-java`.
+. `executable.Main` prepends `--warfile=<path to jenkins.war>`, defaults `--webroot` to `${JENKINS_HOME}/war` when not explicitly provided, extracts the bundled `winstone.jar` from the WAR archive, and invokes `winstone.Launcher` with the remaining arguments.
+. Winstone extracts the web application, configures the Jetty listeners, and starts the servlet context.
+. Jetty initializes the Jenkins web application through `hudson.WebAppMain` (`jakarta.servlet.ServletContextListener`), which is registered in `jenkins-core`'s `META-INF/web-fragment.xml`.
 
 == Using Winstone and Deployment Choices
 
@@ -51,19 +54,19 @@ See link:/doc/book/installing/war-file/[WAR file] and link:/doc/book/installing/
 
 Winstone can also run any standalone web application by supplying either a WAR file or an already-exploded webroot directory:
 
-* Auto-detect WAR file or webroot directory:
+- Auto-detect WAR file or webroot directory:
 +
 [source,bash]
 ----
 java -jar winstone.jar <webroot or warfile>
 ----
-* Run a single WAR file:
+- Run a single WAR file:
 +
 [source,bash]
 ----
 java -jar winstone.jar --warfile=<location of warfile> [options]
 ----
-* Run a locally exploded web archive:
+- Run a locally exploded web archive:
 +
 [source,bash]
 ----
@@ -79,80 +82,35 @@ It loads the properties from that file, overrides them with any options supplied
 
 == Command-Line Options
 
-Run `java -jar jenkins.war --usage` or `--help` to print the options supported by the bundled Winstone version.
+Run `java -jar jenkins.war --usage` or `--help` to print all options supported by the bundled Winstone version.
 
 [NOTE]
 ====
-Jenkins ignores unrecognized command-line parameters rather than failing with an error.
-Verify option spelling carefully when configuring startup arguments.
+Winstone validates command-line options at startup and fails with an `IllegalArgumentException` if an unrecognized option is passed.
+The table below highlights commonly used options and is not exhaustive; see the link:https://github.com/jenkinsci/winstone#command-line-options[Winstone README] and link:/doc/book/installing/initial-settings/[Initial Settings] for the full set of options.
 ====
 
-=== General, Webapp, and Tuning Options
+[WARNING]
+====
+Sensitive options passed on the command line (such as `--httpsKeyStorePassword` or `--argumentsRealm.passwd.<user>`) are visible to other local users in process listings (for example, `ps`).
+Pass sensitive parameters via `--paramsFromStdIn` (handled by `executable.Main`) or a permissions-restricted properties file instead.
+====
 
 [cols="2,3", options="header"]
 |===
 | Option | Description
 
 | `--webroot=<folder>`
-| Sets the document root folder. Required when running Winstone standalone unless `--warfile` is supplied.
+| Sets the document root folder. When launched through `jenkins.war`, defaults to `${JENKINS_HOME}/war`.
 
 | `--warfile=<file>`
-| Sets the location of the WAR file to extract from. Required when running Winstone standalone unless `--webroot` is supplied.
-
-| `--javaHome=<path>`
-| Overrides the `JAVA_HOME` variable.
+| Sets the location of the WAR file to extract from. Automatically prepended by `executable.Main` when running `jenkins.war`.
 
 | `--config=<file>`
 | Loads configuration properties from the specified file. Default is `./winstone.properties`.
 
 | `--prefix=<path>`
-| Adds this URL path prefix to all URLs (for example, `--prefix=/jenkins` for `+http://localhost:8080/jenkins/resource+`). A leading `/` is added if omitted, and any trailing `/` is removed. Default is none.
-
-| `--commonLibFolder=<folder>`
-| Folder for additional JAR files. Default is `./lib`.
-
-| `--compression=<scheme>`
-| Sets the compression scheme (`gzip` or `none` to disable compression). Default is `gzip`.
-
-| `--sessionTimeout=<minutes>`
-| Sets the HTTP session timeout value in minutes. Defaults to what the web application specifies, and otherwise to `60` minutes.
-
-| `--sessionEviction=<seconds>`
-| Sets the session eviction timeout for idle sessions in seconds. Default is `1800` (30 minutes); `-1` never evicts, `0` evicts on exit.
-
-| `--mimeTypes=<mappings>`
-| Defines additional MIME type mappings in the format `+EXT=MIMETYPE:EXT=MIMETYPE:...+` (for example, `xls=application/vnd.ms-excel:wmf=application/x-msmetafile`).
-
-| `--requestHeaderSize=<bytes>`
-| Sets the maximum size in bytes of the request header. Default is `8192`.
-
-| `--responseHeaderSize=<bytes>`
-| Sets the maximum size in bytes of the response header. Default is `32768`.
-
-| `--maxParamCount=<count>`
-| Sets the maximum number of parameters allowed in a form submission to protect against hash DoS attacks (oCERT #2011-003). Default is `10000`.
-
-| `--useJmx`
-| Enables Jetty JMX.
-
-| `--qtpMaxThreadsCount=<count>`
-| Maximum number of threads when using Jetty Queued Thread Pool.
-
-| `--jettyAcceptorsCount=<count>`
-| Number of Jetty acceptors.
-
-| `--jettySelectorsCount=<count>`
-| Number of Jetty selectors.
-
-| `--usage` / `--help`
-| Prints usage instructions and available options.
-|===
-
-=== HTTP, HTTPS, and HTTP/2 Options
-
-[cols="2,3", options="header"]
-|===
-| Option | Description
+| Adds a URL path prefix to all URLs (for example, `--prefix=/jenkins`). Default is none.
 
 | `--httpPort=<port>`
 | Sets the HTTP listening port (`-1` to disable). Default is `8080`.
@@ -160,32 +118,14 @@ Verify option spelling carefully when configuring startup arguments.
 | `--httpListenAddress=<address>`
 | Sets the HTTP listening address. Default is all interfaces.
 
-| `--httpUnixDomainPath=<path>`
-| Sets the HTTP Unix domain socket path. Default is no path.
-
-| `--httpKeepAliveTimeout=<ms>`
-| How long idle HTTP keep-alive connections are kept open in milliseconds. Default is `30000`.
-
 | `--httpsPort=<port>`
 | Sets the HTTPS listening port (`-1` to disable). Disabled by default.
 
-| `--httpsListenAddress=<address>`
-| Sets the HTTPS listening address. Default is all interfaces.
-
-| `--httpsKeepAliveTimeout=<ms>`
-| How long idle HTTPS keep-alive connections are kept open in milliseconds. Default is `30000`.
-
 | `--httpsKeyStore=<path>`
-| Location of the SSL KeyStore file. Default is `./winstone.ks`.
+| Location of the SSL KeyStore file. No keystore is loaded unless this option is set.
 
 | `--httpsKeyStorePassword=<password>`
 | Password for the SSL KeyStore file. Default is `null`.
-
-| `--httpsKeyStoreType=<type>`
-| Sets the HTTPS keystore type (`JKS`, `PKCS12`, `BCFKS`, etc.). Defaults to the Java default keystore type.
-
-| `--httpsKeyManagerType=<type>`
-| Sets the SSL `KeyManagerFactory` type (for example, `SunX509`, `IbmX509`). Default is `SunX509`.
 
 | `--httpsRedirectHttp`
 | Redirects HTTP requests to HTTPS (requires both `--httpPort` and `--httpsPort`).
@@ -193,70 +133,20 @@ Verify option spelling carefully when configuring startup arguments.
 | `--http2Port=<port>`
 | Sets the HTTP/2 listening port (`-1` to disable). Disabled by default.
 
-| `--http2ListenAddress=<address>`
-| Sets the HTTP/2 listening address. Default is all interfaces.
-
-| `--httpsSniHostCheck`
-| Checks whether the SNI hostname matches when an SNI certificate is present. Disabled by default.
-
-| `--httpsSniRequired`
-| Requires an SNI certificate. Disabled by default.
-
-| `--httpsVerifyClient=<mode>`
-| Controls client certificate requirements: `true` (clients always require a certificate), `optional`, or `false`.
-
-| `--excludeProtocols=<list>`
-| Comma-separated list of protocol versions to exclude (use `" "` to exclude none). Default excludes `SSL`, `SSLv2`, `SSLv2Hello`, and `SSLv3`.
-
-| `--excludeCipherSuites=<list>`
-| Comma-separated list of cipher suite patterns to exclude (use `" "` to exclude none). By default, excludes weak/insecure ciphers (`+^.*_(MD5\|SHA\|SHA1)$+`), non-forward-secrecy ciphers (`+^TLS_RSA_.*$+`), and bad suites (`+^SSL_.*$+`, `+^.*_NULL_.*$+`, `+^.*_anon_.*$+`).
-|===
-
-=== Logging, Control, and Security Options
-
-[cols="2,3", options="header"]
-|===
-| Option | Description
-
 | `--logfile=<path>`
 | Redirects log messages to the specified file.
-
-| `--logThrowingLineNo`
-| Shows the line number that logged each message (slow). Default is `false`.
-
-| `--logThrowingThread`
-| Shows the thread that logged each message. Default is `false`.
 
 | `--debug=<level>`
 | Sets the level of Winstone debug messages (`1`–`9`). Default is `5` (`INFO` level).
 
 | `--controlPort=<port>`
-| Sets the shutdown/control port (`-1` to disable; disabled by default). Not intended for production use: there are no security controls, so restrict access to trusted hosts.
+| Sets the shutdown/control port (`-1` to disable; disabled by default). Not intended for production use because it has no security controls.
 
-| `--realmClassName=<class>`
-| Sets the realm class used for user authentication. Defaults to `ArgumentsRealm`.
-
-| `--argumentsRealm.passwd.<user>=<pw>`
-| Password for `<user>` (valid only with `ArgumentsRealm`).
-
-| `--argumentsRealm.roles.<user>=<roles>`
-| Comma-separated roles for `<user>` (valid only with `ArgumentsRealm`).
-
-| `--fileRealm.configFile=<path>`
-| File containing users, passwords, and roles (valid only with `FileRealm`).
-
-| `--accessLoggerClassName=<class>`
-| Sets the access logger class to use. Disabled by default.
-
-| `--simpleAccessLogger.format=<format>`
-| Log format for `SimpleAccessLogger`. Supports `combined`, `common`, `resin`, or `custom`.
-
-| `--simpleAccessLogger.file=<pattern>`
-| Location pattern for the `SimpleAccessLogger` log file.
+| `--usage` / `--help`
+| Prints usage instructions and available options.
 |===
 
 == Related Documentation and Development
 
-* *Operational configuration*: For configuring Winstone options on Linux packages, see link:/doc/book/system-administration/systemd-services/[Managing systemd services]. For running Winstone behind Nginx, Apache, or HAProxy, see link:/doc/book/system-administration/reverse-proxy-configuration-with-jenkins/[Reverse proxy configuration].
-* *Winstone development*: When running Winstone unit tests locally, if tests fail due to missing loopback addresses, add an IP alias (for example, `sudo ifconfig lo0 alias 127.0.0.2`).
-* *Releases and licensing*: See link:https://github.com/jenkinsci/winstone/releases[Winstone releases on GitHub] for version history and the link:https://github.com/jenkinsci/winstone#license[Winstone README] for its LGPL-2.1 / CDDL dual-licensing details.
+- *Operational configuration*: For configuring Winstone options on Linux packages, see link:/doc/book/system-administration/systemd-services/[Managing systemd services]. For running Winstone behind Nginx, Apache, or HAProxy, see link:/doc/book/system-administration/reverse-proxy-configuration-with-jenkins/[Reverse proxy configuration].
+- *Releases and licensing*: See link:https://github.com/jenkinsci/winstone/releases[Winstone releases on GitHub] for version history and the link:https://github.com/jenkinsci/winstone#license[Winstone README] for its LGPL-2.1 / CDDL dual-licensing details.
