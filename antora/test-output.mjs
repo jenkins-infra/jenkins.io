@@ -76,6 +76,10 @@ assert.ok(selector.includes(`<span aria-current="page">${latest.label}</span>`))
 assert.equal([...selector.matchAll(/<li(?:\s|>)/g)].length, routes.lines.length + 1)
 assert.match(selector, /<li class="versions-more"><a href="\/doc\/upgrade-guide\/"[^>]*>More\.\.\.<\/a><\/li>\s*<\/ul>\s*$/)
 assert.ok(selector.includes(`${previous.routes[docker].slice('/doc'.length)}"`), 'No same-page version link')
+const canonical = (page) => page.match(/<link rel="canonical" href="([^"]+)">/)?.[1]
+for (const { routes: listing } of [latest, routes.lines.at(-1)]) {
+  assert.equal(canonical(html(listing[docker])), `https://www.jenkins.io${latest.routes[docker]}`, listing[docker])
+}
 assert.match(dockerHtml, /aria-current="page">Docker<\/a>/)
 assert.ok(dockerHtml.includes(`jenkins\/jenkins:${latest.line}.1`), 'Missing pinned Docker image tag')
 assert.match(dockerHtml, /<h2 id="installing-docker">/)
