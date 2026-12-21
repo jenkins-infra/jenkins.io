@@ -1,0 +1,180 @@
+---
+layout: section
+title: Working with JSON in Pipeline
+---
+ifdef::backend-html5[]
+:notitle:
+:description:
+:author:
+:sectanchors:
+ifdef::env-github[:imagesdir: ../resources]
+ifndef::env-github[:imagesdir: ../../resources]
+:hide-uri-scheme:
+:toc:
+endif::[]
+
+= Working with JSON in the Pipeline
+
+Jenkins Pipeline supports several approaches for generating, editing, processing, and validating JSON files.
+The best option depends on the complexity of the JSON to be generated or processed, where the logic should execute (controller versus agent), and the tooling available on your agents.
+
+As recommended in link:../pipeline-best-practices[Pipeline Best Practices], prefer keeping Pipeline Groovy code focused on orchestration and running heavy data processing in external scripts or shell steps on the agent.
+
+== Using Pipeline Utility Steps (`readJSON` / `writeJSON`)
+
+For many pipelines, link:/doc/pipeline/steps/pipeline-utility-steps/[Pipeline Utility Steps] provide the simplest solution for small configuration updates without requiring extra command-line tools.
+For example, you can use the `readJSON` and `writeJSON` pipeline helpers inside a `script` block:
+
+[source,groovy]
+----
+pipeline {
+    agent any
+    parameters {
+        string(name: 'USERNAME', defaultValue: 'alice', description: 'User to write into config')
+    }
+    stages {
+        stage('Edit JSON') {
+            steps {
+                script {
+                    def data = readJSON file: 'input.json'
+                    data.name = params.USERNAME
+                    writeJSON file: 'output.json', json: data, pretty: 4
+                }
+            }
+        }
+    }
+}
+----
+
+*Advantages:*
+
+* Simple and easy to read directly in a `Jenkinsfile`.
+* No external command-line tools required on the agent.
+* Good for straightforward CI JSON edits on small files.
+
+*Tradeoffs:*
+
+* Logic is coupled to Jenkins Pipeline steps.
+* Harder to run and test outside of Jenkins.
+* Large JSON payloads held in Pipeline variables consume controller memory and increase durability serialization overhead (see link:../scaling-pipeline[Scaling Pipelines]).
+
+== Using the `jq` Shell Tool on the Agent
+
+https://jqlang.org/[`jq`] is a dedicated command-line JSON processor and is often the best choice for complex JSON querying and editing.
+Because it runs inside a shell step on the agent, your logic stays decoupled from Jenkins and is straightforward to test locally or invoke from a `Makefile`.
+
+Pass shell variables with `--arg` rather than interpolating strings directly inside the `jq` filter so special characters are escaped as valid JSON:
+
+[source,bash]
+----
+jq --arg name "$USERNAME" '.name = $name' input.json > output.json
+----
+
+In a Pipeline:
+
+[source,groovy]
+----
+pipeline {
+    agent any
+    parameters {
+        string(name: 'USERNAME', defaultValue: 'alice', description: 'User to write into config')
+    }
+    stages {
+        stage('Process JSON') {
+            steps {
+                sh '''
+                jq --arg user "$USERNAME" '.user = $user' config.json > updated.json
+                '''
+            }
+        }
+    }
+}
+----
+
+*Advantages:*
+
+* Very powerful JSON query, filtering, and editing language.
+* Easier to test and maintain outside of the Jenkins context.
+* Runs on the agent, reducing Jenkins controller load.
+
+*Tradeoffs:*
+
+* Requires `jq` to be installed on the agent or available in the build container image.
+
+== Using `envsubst` in Bash for Simple Templates
+
+For simple substitution-only configuration templates, `envsubst` (from GNU `gettext`) is often sufficient.
+
+First, define a template file containing placeholders for the environment variables you want to substitute:
+
+[source,json]
+----
+{
+    "name": "$USERNAME",
+    "env": "$DEPLOY_ENV"
+}
+----
+
+Then substitute those variables in a shell step on the agent.
+Passing an explicit variable list to `envsubst` avoids accidentally blanking out other `$`-prefixed tokens:
+
+[source,groovy]
+----
+pipeline {
+    agent any
+    environment {
+        USERNAME = 'alice'
+        DEPLOY_ENV = 'staging'
+    }
+    stages {
+        stage('Render JSON template') {
+            steps {
+                sh '''
+                envsubst '$USERNAME $DEPLOY_ENV' < template.json > output.json
+                '''
+            }
+        }
+    }
+}
+----
+
+*Advantages:*
+
+* Very simple syntax for environment-variable templating.
+* Runs on the agent and can be tested locally outside Jenkins.
+
+*Tradeoffs:*
+
+* Performs plain string replacement only, with no JSON-aware parsing or escaping.
+* Values containing quotes, backslashes, or newlines can produce invalid JSON unless escaped or validated afterward.
+
+== Validating JSON on an Agent
+
+Whether you generate JSON with a template tool or edit an existing file, validate the resulting file on the agent before passing it to downstream stages.
+
+To check JSON syntax with `jq`:
+
+[source,groovy]
+----
+sh 'jq empty output.json'
+----
+
+`jq empty` parses the input without printing anything and exits with a non-zero status code if the file is malformed.
+For structural validation against a JSON Schema (see https://json-schema.org/[JSON Schema]), invoke a dedicated schema validator CLI available in your build environment (such as `check-jsonschema` or `ajv`) from a shell script or `Makefile` target inside an `sh` step.
+
+== Avoid Inline Groovy JSON Processing on the Controller
+
+While Groovy ships with `groovy.json.JsonSlurper` and `groovy.json.JsonOutput`, putting complex Groovy JSON parsing or generation directly inside a `Jenkinsfile` is generally discouraged:
+
+* Pipeline Groovy code executes on the Jenkins controller rather than on build agents, adding CPU, memory, and serialization overhead (see link:../pipeline-best-practices#avoiding-complex-groovy-code-in-pipelines[Avoiding complex Groovy code in Pipelines]).
+* `JsonSlurper` returns `LazyMap` objects that are not serializable across Pipeline checkpoints, which can cause `NotSerializableException` failures (see link:../cps-method-mismatches[Pipeline CPS Method Mismatches]).
+* Depending on your Jenkins configuration, invoking additional Groovy classes in a sandboxed Pipeline may require administrator script approvals.
+
+Prefer placing complex programmatic JSON generation, editing, or validation logic in an external script (for example, Shell/`jq`, Python, Node.js, or an external Groovy script executed on the agent via `sh 'groovy process_json.groovy'`) and invoking that script from your Pipeline.
+
+== Summary: Choosing an Approach
+
+* Use `readJSON` / `writeJSON` pipeline helpers for simple, small JSON edits when you want zero external CLI dependencies.
+* Use the `jq` shell tool on the agent (directly or via a script/`Makefile` target) for its versatility, complex JSON processing, syntax validation, and testability outside Jenkins.
+* Use `envsubst` in bash for basic environment-variable templating, paired with a JSON syntax check such as `jq empty`.
+* Avoid running `JsonSlurper` or complex Groovy JSON logic directly in your `Jenkinsfile` on the controller; offload custom programmatic logic to external scripts running on an agent.
