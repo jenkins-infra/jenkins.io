@@ -1,0 +1,84 @@
+---
+name: Bump the Jenkins LTS Docker controller image version in site configuration
+
+scms:
+  default:
+    kind: github
+    spec:
+      user: "{{ .github.user }}"
+      email: "{{ .github.email }}"
+      owner: "{{ .github.owner }}"
+      repository: "{{ .github.repository }}"
+      token: "{{ requiredEnv .github.token }}"
+      username: "{{ .github.username }}"
+      branch: "{{ .github.branch }}"
+
+sources:
+  jenkinsDockerLatestLTS:
+    name: Get the latest Jenkins LTS Docker controller release tag
+    kind: githubrelease
+    spec:
+      owner: "jenkinsci"
+      repository: "docker"
+      token: "{{ requiredEnv .github.token }}"
+      username: "{{ .github.username }}"
+      versionfilter:
+        # Matches 3-component LTS tags (pre-JEP-239 e.g. 2.580.3, and JEP-239 e.g. 2.592.1-1, 2.592.1-2, 2.592.1-10)
+        # while excluding 2-component weekly tags (e.g. 2.595-1).
+        kind: regex
+        pattern: '^\d+\.\d+\.\d+(-\d+)?$'
+
+conditions:
+  hasJenkinsDockerStableAttribute:
+    name: Check whether jenkins-docker-stable exists in content/_config/site.yml
+    kind: file
+    disablesourceinput: true
+    scmid: default
+    spec:
+      file: content/_config/site.yml
+      matchpattern: 'jenkins-docker-stable:'
+  jenkinsDockerLTSDefaultImage:
+    name: Test jenkins/jenkins:{{ source "jenkinsDockerLatestLTS" }} docker image tag
+    kind: dockerimage
+    sourceid: jenkinsDockerLatestLTS
+    spec:
+      image: "jenkins/jenkins"
+      tag: '{{ source "jenkinsDockerLatestLTS" }}'
+  jenkinsDockerLTSJdk21Image:
+    name: Test jenkins/jenkins:{{ source "jenkinsDockerLatestLTS" }}-jdk21 docker image tag
+    kind: dockerimage
+    sourceid: jenkinsDockerLatestLTS
+    spec:
+      image: "jenkins/jenkins"
+      tag: '{{ source "jenkinsDockerLatestLTS" }}-jdk21'
+  jenkinsDockerLTSJdk25Image:
+    name: Test jenkins/jenkins:{{ source "jenkinsDockerLatestLTS" }}-jdk25 docker image tag
+    kind: dockerimage
+    sourceid: jenkinsDockerLatestLTS
+    spec:
+      image: "jenkins/jenkins"
+      tag: '{{ source "jenkinsDockerLatestLTS" }}-jdk25'
+
+targets:
+  updateJenkinsDockerStableAttribute:
+    name: "Bump jenkins-docker-stable in content/_config/site.yml"
+    kind: file
+    sourceid: jenkinsDockerLatestLTS
+    spec:
+      file: content/_config/site.yml
+      matchpattern: >-
+        (jenkins-docker-stable:\s*)[^\r\n]*
+      replacepattern: >-
+        ${1}'{{ source "jenkinsDockerLatestLTS" }}'
+    scmid: default
+
+actions:
+  default:
+    kind: github/pullrequest
+    scmid: default
+    title: 'Bump Jenkins Docker controller LTS image tag to {{ source "jenkinsDockerLatestLTS" }}'
+    spec:
+      labels:
+        - dependencies
+        - chore
+        - jenkins-docker-stable
