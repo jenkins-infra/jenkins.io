@@ -32,6 +32,12 @@ test('keeps invalid macros and macro-like words as literal AsciiDoc text', () =>
   assert.match(html, /href="https:\/\/issues\.jenkins\.io\/browse\/JENKINS-789">valid<\/a>/);
 });
 
+test('an escaped macro does not consume a later valid macro match', () => {
+  const body = String.raw`\jira:JENKINS-123[] then jira:JENKINS-123[valid]`;
+  const { html } = renderAsciiDoc(body, '/doc/developer/example/', '', new Set());
+  assert.match(html, /jira:JENKINS-123\[\] then <a href="https:\/\/issues\.jenkins\.io\/browse\/JENKINS-123">valid<\/a>/);
+});
+
 test('converts inline macros inside code spans through the extension API', () => {
   const { html } = renderAsciiDoc('Use `jira:JENKINS-123[]` as an example.', '/doc/developer/example/', '', new Set());
   assert.match(html, /<code><a href="https:\/\/issues\.jenkins\.io\/browse\/JENKINS-123">JENKINS-123<\/a><\/code>/);

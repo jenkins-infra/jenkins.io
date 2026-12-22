@@ -1,5 +1,13 @@
 const macroPositions = new WeakMap();
 
+function isEscaped(source, index) {
+  let backslashes = 0;
+  for (let previous = index - 1; previous >= 0 && source[previous] === '\\'; previous--) {
+    backslashes++;
+  }
+  return backslashes % 2 === 1;
+}
+
 function sourceMacro(parent, name, target, attributes) {
   const source = typeof parent.getSource === 'function' ? parent.getSource() : undefined;
   if (typeof source !== 'string') {
@@ -8,7 +16,10 @@ function sourceMacro(parent, name, target, attributes) {
   const positions = macroPositions.get(parent) ?? new Map();
   const start = positions.get(name) ?? 0;
   const needle = `${name}:${target}[`;
-  const index = source.indexOf(needle, start);
+  let index = source.indexOf(needle, start);
+  while (index >= 0 && isEscaped(source, index)) {
+    index = source.indexOf(needle, index + needle.length);
+  }
   if (index < 0) return { boundary: true, literal: `${name}:${target}[${positionalLabel(attributes)}]` };
 
   positions.set(name, index + needle.length);
