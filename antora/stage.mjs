@@ -6,7 +6,7 @@ const upstream = 'https://www.jenkins.io'
 const book = 'book/'
 const tutorials = 'tutorials/'
 const upgrade = 'upgrade-guide/'
-const read = (file) => readFileSync(file, 'utf8')
+const read = (file) => readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
 const titleOf = (body) => body.match(/^= (.+)$/m)?.[1]
 const keyOf = (file) => file.replace(/(?:^|\/)index\.(?:adoc|html\.haml)$/, '/')
   .replace(/\.(?:adoc|html\.haml)$/, '/')
@@ -69,6 +69,8 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
   const source = path.join(snapshot, 'content/doc')
   const root = path.join(stage, 'modules/ROOT')
   const url = `${base}${pin.line}/`
+  const weekly = pin.line === 'weekly'
+  const displayVersion = weekly ? 'Weekly' : `${pin.line}.x`
   const pages = new Map()
   const aliasTargets = new Map()
   const assets = new Set()
@@ -99,10 +101,10 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
     }
   }
   for (const key of [book, tutorials]) if (!pages.has(key)) throw new Error(`Missing ${key} landing page in ${pin.commit}`)
-  const homeTitle = `Jenkins ${pin.line}.x documentation`
+  const homeTitle = `Jenkins ${displayVersion} documentation`
   const upgradeTitle = `Upgrading to Jenkins LTS ${pin.line}.x`
   pages.set('', { file: 'index.adoc', title: homeTitle })
-  pages.set(upgrade, { file: 'upgrade-guide/index.adoc', title: upgradeTitle })
+  if (!weekly) pages.set(upgrade, { file: 'upgrade-guide/index.adoc', title: upgradeTitle })
 
   function linkTo(target, key) {
     if (target.startsWith('#') || /^(?!https?:)[a-z][a-z\d+.-]*:/i.test(target)) return target
@@ -217,7 +219,7 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
   const index = (heading, keys) =>
     `\n== ${heading}\n\n${keys.map((key) => `* ${label(key)}`).join('\n')}\n`
   const chapterIndex = []
-  addNav(1, '', 'LTS overview')
+  addNav(1, '', weekly ? 'Weekly overview' : 'LTS overview')
   addNav(1, book)
   const bookMeta = parse(read(path.join(source, 'book/_book.yml')))
   for (const chapter of bookMeta.chapters) {
@@ -244,13 +246,15 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
   }
   addNav(1, tutorials)
   for (const key of pages.keys()) if (key.startsWith(tutorials) && key !== tutorials) addNav(2, key)
-  addNav(1, upgrade)
+  if (!weekly) addNav(1, upgrade)
   pages.get(book).body = index('Chapters', chapterIndex) + (extras.length ? index('More handbook pages', extras) : '')
-  pages.get('').body = `Documentation for the Jenkins ${pin.line}.x LTS line. The handbook and tutorials are snapshots from ${pin.date}, the first release date for this line.
+  const summary = weekly
+    ? 'Documentation for Jenkins weekly releases. The handbook and tutorials are the current versions, and can describe changes that are not in an LTS release yet.'
+    : `Documentation for the Jenkins ${pin.line}.x LTS line. The handbook and tutorials are snapshots from ${pin.date}, the first release date for this line.`
+  pages.get('').body = `${summary}
 
 * ${label(book)}
-* ${label(tutorials)}
-* ${label(upgrade)}
+* ${label(tutorials)}${weekly ? '' : `\n* ${label(upgrade)}`}
 
 For the current unversioned docs, see link:${upstream}/doc/[Jenkins User Documentation].`
 
@@ -259,7 +263,7 @@ For the current unversioned docs, see link:${upstream}/doc/[Jenkins User Documen
     const text = frontMatter(note(version))[1].trim()
     return `[[upgrading-to-jenkins-lts-${hyphenated}]]\n== Upgrading to Jenkins ${version}\n\n${text.replace(/^==== /gm, '=== ')}`
   })
-  pages.get(upgrade).body = `Each section describes upgrading from the preceding LTS release. The .1 section describes upgrading from the previous LTS line.
+  if (!weekly) pages.get(upgrade).body = `Each section describes upgrading from the preceding LTS release. The .1 section describes upgrading from the previous LTS line.
 
 ${upgradeNotes.join('\n\n')}`
 
@@ -279,13 +283,14 @@ ${upgradeNotes.join('\n\n')}`
       : ''
     const warning = meta.wip ? '\n\nNOTE: This page is a work in progress.\n' : ''
     const contents = transform(`${warning}${content}${append}${properties}${references}`, key).trimStart()
-    const attrs = `:jenkins-stable: ${pin.line}.1\n` +
+    const attrs = `:jenkins-stable: ${pin.stable ?? `${pin.line}.1`}\n` +
       (meta.summary ? `:description: ${String(meta.summary).replace(/\s+/g, ' ').trim()}\n` : '')
     write(path.join(root, 'pages', file), `= ${title}\n${attrs}${contents.startsWith('ifdef::') ? '' : '\n'}${contents}\n`)
   }
   write(path.join(root, 'nav.adoc'), `${nav.join('\n')}\n`)
   write(path.join(stage, 'antora.yml'), stringify({
-    name: 'lts', title: 'Jenkins LTS Documentation', version: pin.line, display_version: `${pin.line}.x`,
+    name: 'lts', title: `Jenkins ${weekly ? 'Weekly' : 'LTS'} Documentation`, version: pin.line, display_version: displayVersion,
+    ...(weekly && { prerelease: true }),
     start_page: 'index.adoc', nav: ['modules/ROOT/nav.adoc'],
   }))
 
