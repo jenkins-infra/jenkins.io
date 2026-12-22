@@ -49,7 +49,7 @@ Jenkins provides these parameter types:
 * *Run Parameter* for a reference to a build of another project
 
 Plugins add more types, for example the *Credentials Parameter* from the plugin:credentials[Credentials plugin].
-Plugin developers can create their own types by extending link:https://javadoc.jenkins.io/hudson/model/ParameterDefinition.html[`ParameterDefinition`].
+Plugin developers can create their own types by extending jenkinsdoc:hudson.model.ParameterDefinition[].
 
 == Using parameter values
 
@@ -68,14 +68,16 @@ For a string parameter named `BAR` and a build started with the value `bat`, an 
 
 [source]
 ----
-+ echo 'the value of bar is bat'
 the value of bar is bat
 ----
 
-Some types add more than one variable:
+Two types work differently:
 
-* A *File Parameter* uses its *File location* field as the path, relative to the workspace, where Jenkins copies the uploaded file at the start of the build.
-For example, a *File location* of `upload/dist.zip` puts the file at `upload/dist.zip` in the workspace.
+* A *File Parameter* has a *File location* field in place of a name.
+Jenkins copies the uploaded file to that path, relative to the workspace, after the source code checkout and before the build steps run.
+The environment variable named after the *File location* holds the original name of the uploaded file.
+For example, with a *File location* of `upload/dist.zip`, the file is placed at `upload/dist.zip` in the workspace, and `printenv 'upload/dist.zip'` prints the name of the file that was uploaded.
+Some shells, such as dash, do not pass variables with such names to the commands they run, so start the script with `#!/bin/bash` when it needs this value.
 * A *Run Parameter* named `UPSTREAM` also sets `UPSTREAM_JOBNAME`, `UPSTREAM_NUMBER`, `UPSTREAM_NAME` and `UPSTREAM_RESULT`, while `UPSTREAM` itself holds the URL of the selected build.
 
 Parameter values come from whoever starts the build.
@@ -92,11 +94,13 @@ Keep these points in mind:
 If the project defines `Message`, a request that sends `message=yo` is ignored for that parameter and the build uses the default value.
 * URL-escape every value, and quote the whole URL when running the command from a shell.
 * Add `delay=0sec` to start the build right away instead of waiting for the quiet period.
-* A Run Parameter value has the form `jobname#buildNumber`.
-Escape `#` as `%23`, so build 99 of `foo-job` is passed as `MyRunParam=foo-job%2399`.
+* A Run Parameter value has the form `jobname#buildNumber`, where `jobname` is the full name of the job, including any folders.
+Escape `#` as `%23`, so build 99 of `foo-job` is passed as `MyRunParam=foo-job%2399`, and build 99 of `foo-job` in the folder `team` as `MyRunParam=team/foo-job%2399`.
 * With *Trigger builds remotely (e.g., from scripts)* enabled in the *Triggers* section, the request can carry the configured authentication token in place of the Build permission: `JENKINS_URL/job/JOB_NAME/buildWithParameters?token=TOKEN&MESSAGE=hello`.
 The caller still needs Overall/Read and Job/Read, through anonymous read access or user credentials.
 The token does not exempt the request from link:/doc/book/security/csrf-protection/[CSRF protection], so a POST without a user API token must also send a crumb.
+Jenkins describes this token as deprecated and recommends a user API token instead.
+Without anonymous read access, the plugin:build-token-root[Build Token Root plugin] may be needed.
 
 == Builds started by triggers
 
