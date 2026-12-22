@@ -128,15 +128,19 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
   }
 
   const copiedImages = new Map()
-  function imageTo(target, key) {
+  function imageTo(target, key, imagesdir) {
     if (/^(?:[a-z]+:|\/\/)/i.test(target)) return target
     const pageKey = key.startsWith(upgrade) ? `upgrade-guide/${pin.line}/` : key
-    const pathname = new URL(target, `${upstream}/doc/${pageKey}`).pathname
+    const page = `${upstream}/doc/${pageKey}`
+    const file = pages.get(key)?.file
+    const base = imagesdir && !target.startsWith('/') ? new URL(imagesdir.replace(/\/?$/, '/'), page)
+      : target.startsWith('../') && file ? `${upstream}/doc/${path.posix.dirname(file)}/` : page
+    const pathname = new URL(target, base).pathname
     const name = decodeURIComponent(pathname.startsWith('/doc/book/resources/')
       ? pathname.slice('/doc/book/resources/'.length) : target.replace(/^\{imagesdir\}\/?/, ''))
     const local = [name, `${key.split('/')[1]}/${name}`].find((candidate) => assets.has(candidate))
     if (local) return local
-    const global = target.startsWith('/') || target.startsWith('../') ? pathname : `/images/${target}`
+    const global = target.startsWith('/') || target.startsWith('../') || imagesdir ? pathname : `/images/${target}`
     if (!copiedImages.has(global)) {
       const contents = global.startsWith('/images/') && image(`content${global}`, key.startsWith(upgrade))
       if (contents) write(path.join(root, 'images/site', global.slice('/images/'.length)), contents)
@@ -146,7 +150,7 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
   }
 
   function transform(body, key) {
-    let literal
+    let literal, imagesdir
     const lines = body.split('\n')
     return lines.map((line, index) => {
       if (line === null) return null
@@ -161,7 +165,10 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
         return line
       }
       if (/^\s*\/\/(?!\/)/.test(line)) return line
-      if (/^(?:(?:ifn?def::[^[]+\[)?\s*:imagesdir:)/.test(line)) return ''
+      if (/^(?:(?:ifn?def::[^[]+\[)?\s*:imagesdir:)/.test(line)) {
+        imagesdir = line.match(/^(?:ifndef::[^[]+\[)?\s*:imagesdir:\s*([^\]\s]+)/)?.[1] ?? imagesdir
+        return ''
+      }
       if (/^include::_partials\/_feedback-footer\.html\[/.test(line)) {
         return 'link:https://www.jenkins.io/doc/feedback-form/[Give feedback about this page]'
       }
@@ -197,7 +204,7 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
         .replace(/^(\S.*?::) \[\[([\w.-]+)\]\]$/, (_, term, id) => `[[${id}]]${term}`)
         .replace(/(?<![\w\\-])plugin:([\w.-]+)\[((?:\\.|[^\]])*)\]/g,
           (_, id, label) => `link:https://plugins.jenkins.io/${id}/[${label || id}]`)
-        .replace(/(?<![\w\\-])(image::?)([^\s\[]+)\[/g, (_, macro, target) => `${macro}${imageTo(target, key)}[`)
+        .replace(/(?<![\w\\-])(image::?)([^\s\[]+)\[/g, (_, macro, target) => `${macro}${imageTo(target, key, imagesdir)}[`)
         .replace(/\b(href|src)=(["'])(\/[^"']+)\2/g, (_, attr, quote, target) => {
           const resolved = attr === 'src' ? imageTo(target, key) : linkTo(target, key)
           return `${attr}=${quote}${attr === 'src' && !resolved.startsWith('https:') ? `${url}_images/${resolved}` : resolved}${quote}`
