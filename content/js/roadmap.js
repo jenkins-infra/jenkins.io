@@ -46,8 +46,50 @@ function filterRoadmap() {
 }
 
 window.addEventListener("load", function() {
-  const tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-  const tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
-    return new bootstrap.Tooltip(tooltipTriggerEl);
-  });
+    const selectors = [...document.getElementsByClassName("initiative-selector")];
+    const selectorIds = new Set(selectors.map(selector => selector.id));
+
+    function applyUrlFilters() {
+        const filters = new Set(
+            new URLSearchParams(window.location.search)
+                .getAll("filter")
+                .flatMap(value => value.split(","))
+                .map(value => `initiative-label-${value.trim()}`)
+                .filter(id => selectorIds.has(id))
+        );
+
+        selectors.forEach(selector => {
+            selector.checked = filters.has(selector.id);
+        });
+        filterRoadmap();
+    }
+
+    function updateUrlFilters() {
+        const url = new URL(window.location.href);
+        const filters = selectors
+            .filter(selector => selector.checked)
+            .map(selector => selector.id.replace(/^initiative-label-/, ""));
+
+        if (filters.length > 0) {
+            url.searchParams.set("filter", filters.join(","));
+        } else {
+            url.searchParams.delete("filter");
+        }
+
+        window.history.pushState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+
+    applyUrlFilters();
+    selectors.forEach(selector => {
+        selector.addEventListener("change", function() {
+            filterRoadmap();
+            updateUrlFilters();
+        });
+    });
+    window.addEventListener("popstate", applyUrlFilters);
+
+    const tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
+    const tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
+        return new bootstrap.Tooltip(tooltipTriggerEl);
+    });
 });
