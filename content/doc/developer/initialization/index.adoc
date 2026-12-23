@@ -61,7 +61,7 @@ As each milestone completes, the next stage begins in the following order:
 |Loaded system configurations have been adapted or updated by plugins such as Configuration as Code (`@since 2.220`).
 
 |`JOB_LOADED`
-|All jobs, folders, and build records have been loaded from disk into the object model.
+|All job and folder configurations (their XML definitions) have been loaded from disk into the `Jenkins` object model. Historical build records (`RunMap`) are *not* materialized or loaded into memory at this milestone—actual build record loading occurs lazily on access, so do not assume every `Run` is already initialized.
 
 |`JOB_CONFIG_ADAPTED`
 |Job configurations have been updated or migrated where required by plugins (`@since 2.220`). Runs before post-initialization Groovy scripts.
@@ -113,7 +113,7 @@ public class SampleStartupHooks {
         requires = "sample-cache-warmed" // <4>
     )
     public static void verifyStartupState() {
-        LOGGER.fine("Jobs and plugin caches are ready");
+        LOGGER.fine("Job configurations and plugin caches are loaded");
     }
 }
 ----
@@ -151,7 +151,7 @@ public class SampleShutdownHooks {
 
 == Safe practices during startup
 
-* **Do not call `Jenkins.get()` too early:** Avoid accessing `Jenkins.get()` inside static initializers (`static {}`), constructors of early extensions, or initializers running before `PLUGINS_PREPARED` / `EXTENSIONS_AUGMENTED`. During startup transitions or tests where the singleton might not exist yet, check `Jenkins.getInstanceOrNull()` or constrain your `@Initializer` with `after = JOB_LOADED`.
-* **Wait for the extensions and model you read:** Do not query `ExtensionList.lookup(...)` before `EXTENSIONS_AUGMENTED`, and do not inspect jobs, folders, or build records before `JOB_LOADED`; see link:/doc/developer/extensibility/[Extensibility] and link:/doc/developer/model/[Model].
+* **Separate singleton availability from initialization readiness:** `Jenkins.get()` is already accessible to `@Initializer` methods before `PLUGINS_PREPARED`, yet subsystems such as extensions, global configurations, and jobs are not guaranteed to be initialized at that point. Do *not* treat a non-null singleton as proof of readiness; instead, constrain each `@Initializer` with the `after` milestone matching the state it accesses (for example, `after = EXTENSIONS_AUGMENTED` for extension lookups or `after = JOB_LOADED` for job definitions). Reserve `Jenkins.getInstanceOrNull()` strictly for contexts where a controller singleton might not exist (such as static initializers, agent JVMs, or early unit tests)—a non-null return value never establishes initialization readiness.
+* **Wait for the extensions and model you read:** Do not query `ExtensionList.lookup(...)` before `EXTENSIONS_AUGMENTED`, and do not inspect job or folder configurations before `JOB_LOADED` (keeping in mind that historical build records in `RunMap` still load lazily on first access); see link:/doc/developer/extensibility/[Extensibility] and link:/doc/developer/model/[Model].
 * **Keep `InitMilestone` constraints minimal and resilient:** Request only the earliest `after` milestone you actually need, keep initialization work fast, and set `fatal = false` unless a failure truly leaves the controller unusable.
 * **Separate controller startup from agent startup:** `@Initializer`, `@Terminator`, and Groovy `init.groovy.d` hooks run once in the controller JVM. To initialize state or run checks whenever an agent connects or disconnects, implement a `jenkinsdoc:hudson.slaves.ComputerListener[ComputerListener]` as described in link:/doc/developer/distributed-builds/[Distributed Builds].
