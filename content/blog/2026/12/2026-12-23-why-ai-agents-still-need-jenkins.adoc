@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "AI Agents Can Already Run Builds, So Why Do We Still Need Jenkins? Designing JOps for Jenkins"
+title: "AI agents can already run builds, so why do we still need Jenkins? Designing JOps for Jenkins"
 tags:
 - jenkins
 - pipeline
@@ -14,21 +14,22 @@ description: >
   Starting from a single cross-platform plugin packaging change, this post examines how build scripts,
   Jenkins Pipelines, and coding agents divide responsibilities, and how JOps for Jenkins tracks builds
   and verifies delivered artifacts.
-note: "This guest post was originally published on link:https://www.pystone.net/en/notes/jenkins-build-identity-blog/[Perrin Yong's blog]."
+note: "This guest post was originally published on link:https://perrinyong.com/en/notes/jenkins-build-identity-blog/[Perrin Yong's blog]."
 ---
 
-One of the SDKs I maintain targets multiple game engines across multiple platforms.
-Recently, I renamed a directory and updated the integration docs for a single engine's WebGL plugin, and wanted to rebuild just that one package.
-The packages for the other engines had already shipped, and their debug symbols were archived; there was no reason to recompile everything else along with it.
+Codex can read my repository, change a packaging script, and run the build from a terminal.
+So why do I still maintain a Jenkins Pipeline?
 
-In the past, a request like that meant adding an option to our Jenkins Pipeline so teammates could pick a single package themselves.
-Today, I can point Codex at the repository, let it read and adjust the packaging scripts, and have it run the build directly.
-Is it still worth spending time maintaining the Pipeline?
+I want the agent to figure out what needs to change and help me automate it.
+Once we've worked that out, anyone on the team should be able to run the same build in Jenkins and see exactly what it produced.
+I built link:https://github.com/PerrinYong/jops-for-jenkins[JOps for Jenkins] to help coding agents inspect, update, and troubleshoot those Pipelines.
 
-I ended up updating the Pipeline anyway, and also built an agent-first Jenkins CI/CD engineering Skill called link:https://github.com/PerrinYong/jops-for-jenkins[JOps for Jenkins].
-The question I wanted to answer was simple: *the next time we build this package, which parts still deserve fresh analysis?*
+One of the SDKs I maintain supports several game engines across multiple platforms.
+Recently, I renamed a directory and updated the integration docs for one engine's WebGL plugin.
+I needed to rebuild just that package.
+The other engines' packages had already shipped, and we'd archived their debug symbols.
 
-== Should Callers Pick Deliverables, or Pick Build Steps?
+== Should callers pick deliverables or build steps?
 
 My first instinct was to put a checkbox on every Pipeline stage: compile, copy, package.
 Check whichever stages you want to run.
@@ -56,7 +57,7 @@ If those do not match, resuming is refused.
 When judging whether an interface encapsulates complexity well, I ask one practical question: *how much of the internal implementation does a caller still have to understand to use it correctly?*
 Replacing a teammate who had to read the build scripts with an AI agent that spends time and tokens reading the same build scripts does not make the interface any simpler.
 
-== Programs Handle the Deterministic Parts; Agents Handle the Uncertain Parts
+== What scripts can repeat and what agents need to figure out
 
 Consider another small example.
 Does a clean full rebuild require wiping the entire workspace directory and cloning the Git repository from scratch?
@@ -87,7 +88,7 @@ In a program, the moment one command exits zero, the next command starts.
 When every step goes back through a model, you pay for reading the output, deciding what it means, and issuing another tool call on every transition.
 Once a workflow stabilizes, all of that waiting is pure overhead.
 
-== If We Have Build Scripts, Why Keep Jenkins?
+== If we have build scripts, why keep Jenkins?
 
 For a one-off package on a single laptop, a Python script is often enough.
 I keep Jenkins because multiple people and multiple projects share the same build machines, and today even a single developer routinely runs several agent sessions in parallel.
@@ -107,12 +108,12 @@ Resolve a single source commit once at the start of the run and verify every nod
 Isolate packaging directories wherever possible, and acquire an explicit lock wherever a shared resource cannot be duplicated.
 
 Once triggered, the Pipeline keeps running even after the originating agent session closes.
-Anyone picking up the job number and build number later can inspect the exact parameters, stage progress, and archived files.
+Anyone with read access can use the job name and build number to look up the parameters, stage progress, and archived artifacts.
 
 Other CI systems can coordinate those concerns too.
 When a team already has working Jenkins nodes, toolchains, and packaging projects, what matters to me is letting coding agents operate and evolve that existing setup well.
 
-== Agents Can Call APIs; What Else Does JOps Save?
+== Agents can call APIs. What does JOps save us?
 
 Jenkins already ships a link:/doc/book/using/remote-access-api/[Remote Access API].
 Give an agent credentials and it can write ad-hoc HTTP calls to query a job or trigger a build.
@@ -120,7 +121,7 @@ Wrapping each individual HTTP request in a 1-to-1 CLI subcommand does not save m
 
 When designing JOps, I split the recurring work into two buckets: *questions an agent repeatedly explores or rediscovers go into task-indexed documentation; multi-step mechanics whose rules are already settled go into tested code.*
 
-=== What Transfers Across Projects
+=== What transfers across projects
 
 Suppose I ask, "Does the package we handed QA yesterday include that bug fix?"
 
@@ -133,7 +134,7 @@ What _does_ transfer across projects is how to inspect a known build number, how
 Those live in JOps's link:https://github.com/PerrinYong/jops-for-jenkins/blob/61391911d808aa49688e4c8f5aaf397095579885/docs/agent-playbook.md[Agent Playbook] and focused topic guides.
 An agent checking a single build starts directly at the lookup table instead of reading through Jenkins installation notes.
 
-=== Configure Authentication Once, Reuse It Safely
+=== Configure authentication once and reuse it safely
 
 Early on, I wondered why our Windows scripts passed around a `credential.xml` file when Jenkins already provides API Tokens.
 
@@ -144,7 +145,7 @@ On Windows, one standard option is a DPAPI-encrypted PowerShell credential file,
 Once a named connection is configured, `jops` loads local settings, retrieves the credential, and attaches auth headers automatically.
 The agent selects the connection name without ever reading token values into chat context or minting a fresh token per session.
 
-== Following the Right Build
+== Following the right build
 
 Suppose we want a test build of `main` on `team/app`.
 First we check job parameters, queue state, and recent runs to see whether a reusable package or an in-flight build already exists:
@@ -164,7 +165,7 @@ jops run trigger --apply --follow --progress stages \
 
 Between sending that request and reading the final result lies a subtle question: *how do you know the build you are inspecting is the exact one you just triggered?*
 
-=== "The Latest Build" vs. "The Build I Just Triggered"
+=== "The latest build" vs. "the build I just triggered"
 
 "How did the latest build of this job go?" and "How did the package I just asked you to build go?" sound nearly identical, until a teammate triggers the same job thirty seconds after you.
 
@@ -178,7 +179,7 @@ For the second question, you cannot skip the trigger receipt.
 When Jenkins accepts a build request, the task enters the queue first, returning only a queue item URL until an executor assigns `executable.number`.
 Polling `lastBuild` during that window can easily hand you the previous run or someone else's newly started build.
 
-=== Recovering the Build After a Queue URL Returns 404
+=== Recovering the build after a queue URL returns 404
 
 Suppose `ticket.json` recorded queue ID `19`.
 By the time the client checks back, the queue item URL already returns `404`.
@@ -197,7 +198,8 @@ Querying recent builds on the job returns two entries:
 By Jenkins's contract for link:https://javadoc.jenkins.io/hudson/model/Queue.Item.html#getId()[`Queue.Item.getId()`] and link:https://javadoc.jenkins.io/hudson/model/Run.html#getQueueId()[`Run.getQueueId()`], builds on a given controller retain their originating queue ID.
 Build `#7` belongs to queue item `19`, while the newer `#8` belongs to queue item `20`.
 
-This exact case comes from a JOps link:https://github.com/PerrinYong/jops-for-jenkins/blob/61391911d808aa49688e4c8f5aaf397095579885/tools/jops/jenkins/workflows_test.go#L60-L81[regression test] where `#7` failed and `#8` succeeded; passing the test requires reporting `#7`'s failure rather than `#8`'s green status.
+This example comes from a JOps link:https://github.com/PerrinYong/jops-for-jenkins/blob/61391911d808aa49688e4c8f5aaf397095579885/tools/jops/jenkins/workflows_test.go#L60-L81[regression test].
+To pass the test, JOps has to report that build `#7` failed, even though `#8` appears first in the list.
 
 If the client disconnects while waiting, the saved ticket lets it resume tracking cleanly:
 
@@ -215,7 +217,7 @@ At that point you have to reconcile project batch records, the live queue, and r
 
 Those branches, including normal queueing, expired queue URLs, interrupted clients, and unresolvable runs, are what belong in tested code so an agent never has to improvise polling logic on the fly.
 
-=== What Actually Needs to Enter Model Context While Waiting
+=== What does the model need to know while it waits?
 
 A build that runs for ten minutes changes almost nothing except elapsed wall time across most five-second polls.
 A model gains nothing from reading sixty near-identical status blobs and deciding sixty times to keep waiting.
@@ -242,7 +244,7 @@ Actual token savings still depend on tokenization and how the host harness manag
 
 image::/images/post-images/2026/12/jops-for-jenkins/jops-terminal-follow-diagnose.png[Compact build tracking and failure diagnosis with jops,width=800,role=center]
 
-== The Build Succeeded; How Do We Verify Which Package Shipped?
+== The build succeeded. How do we verify which package shipped?
 
 Back to the practical question: does the package handed to QA yesterday contain that fix?
 
@@ -262,12 +264,15 @@ Seeing the fix on `main` today says nothing about yesterday's binary.
 
 *Is the file in QA's hands that exact package?*
 `jops` computes file size and SHA-256 for everything it downloads.
-Because the command above downloaded `manifest.json`, that digest verifies the manifest itself; confirming QA's binary still requires matching the SHA-256 of their file against the package entry inside the manifest.
+The command above downloads only `manifest.json`, so the digest it reports is for the manifest.
+To verify the manifest's integrity, compare that digest with a trusted, independently recorded SHA-256 digest.
+Then compute the SHA-256 digest of QA's copy of the package and compare it with the corresponding entry in the verified manifest.
 
-In one multi-node postmortem I ran, checkout records on both nodes matched the expected commit and the downloaded manifest matched the retained digest for two SDK archives.
-Because we did not download both full binaries during that audit, we could verify source revision and manifest integrity, without overclaiming that both binary files had been re-verified byte for byte.
+In one multi-node build I reviewed, both nodes checked out the expected commit.
+The manifest listed two SDK archives, and its digest matched the one we had retained for that manifest.
+We didn't download the archives during that review, so we couldn't independently verify either package.
 
-== After Simplifying Common Tasks, Can We Still Modify Jenkins in Depth?
+== Can we still make complex changes to Jenkins?
 
 Most of what I ask coding agents to do around Jenkins goes well beyond triggering builds: adding build nodes, adjusting node and job environment variables, reworking Pipeline dependencies, and iterating after inspecting real build results.
 A handful of fixed packaging commands cannot cover that work.
@@ -294,7 +299,7 @@ Diagnosis stops there; rerunning or publishing always waits for explicit confirm
 To sanity-check a fresh setup quickly, give it a specific job and build number and ask, "What did this build archive, and which delivery details remain unverified?"
 (Examples above that omit the build number reflect the current development branch; on `0.2.0-rc.6`, pass the build number explicitly via `jops run report team/app 42`.)
 
-== Next Time That Plugin Changes
+== Next time that plugin changes
 
 The first time we needed to rebuild just one engine's plugin, I worked with the agent to untangle dependencies, verify which libraries were safe to reuse, identify what had to be regenerated, and protect already-shipped packages.
 
@@ -307,4 +312,4 @@ To me, that is an argument for building solid automation in more places, not few
 
 '''
 
-_Originally published on my personal blog: link:https://www.pystone.net/en/notes/jenkins-build-identity-blog/[pystone.net]. Source code (Apache-2.0): link:https://github.com/PerrinYong/jops-for-jenkins[PerrinYong/jops-for-jenkins]._
+_Originally published on my personal blog: link:https://perrinyong.com/en/notes/jenkins-build-identity-blog/[perrinyong.com]. Source code (Apache-2.0): link:https://github.com/PerrinYong/jops-for-jenkins[PerrinYong/jops-for-jenkins]._
