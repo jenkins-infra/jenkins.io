@@ -287,6 +287,7 @@ ${upgradeNotes.join('\n\n')}`
     const warning = meta.wip ? '\n\nNOTE: This page is a work in progress.\n' : ''
     const contents = transform(`${warning}${content}${append}${properties}${references}`, key).trimStart()
     const attrs = `:jenkins-stable: ${pin.line}.1\n` +
+      `:jenkins-docker-stable: ${patches.at(-1)}\n` +
       (meta.summary ? `:description: ${String(meta.summary).replace(/\s+/g, ' ').trim()}\n` : '')
     write(path.join(root, 'pages', file), `= ${title}\n${attrs}${contents.startsWith('ifdef::') ? '' : '\n'}${contents}\n`)
   }
