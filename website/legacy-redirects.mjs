@@ -1,5 +1,5 @@
 import { readFile, readdir } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { productionOrigin, splitFrontmatter } from './content.mjs';
 
 export function validateTarget(target, source) {
@@ -17,7 +17,7 @@ export async function loadLegacyRedirects(contentDir) {
     const paths = files.filter((file) => file.isFile() && /\.(?:adoc|html(?:\.haml)?)$/.test(file.name))
       .map(({ parentPath, name }) => join(parentPath, name)).sort();
     for (const path of paths) {
-      const source = relative(contentDir, path);
+      const source = relative(contentDir, path).replaceAll(sep, '/');
       const { metadata, body } = splitFrontmatter(await readFile(path, 'utf8'), source);
       if (metadata.layout !== 'redirect' || body.trim()) throw new Error(`Expected a legacy redirect in ${source}`);
       const localized = Object.entries(metadata.localized_urls ?? {}).map(([language, target]) => {

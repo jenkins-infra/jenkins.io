@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { assembleSite } from './assemble-site.mjs';
 
 test('serves both renderers with legacy fallback', { timeout: 10_000 }, (t) => verifyPreview(t, false));
@@ -19,7 +20,7 @@ test('interrupting preview startup stops the child build and never starts listen
   }
   await writeFile(join(root, 'bin/make'), '#!/bin/sh\necho "build started"\nexec sleep 30\n', { mode: 0o755 });
   const child = spawn(process.execPath, [
-    new URL('./serve-site.mjs', import.meta.url).pathname,
+    fileURLToPath(new URL('./serve-site.mjs', import.meta.url)),
     '--watch', 'build/site', 'build',
   ], {
     cwd: root,
@@ -84,7 +85,7 @@ async function verifyPreview(t, standalone) {
   }
   const args = standalone ? ['--standalone', join(rendered, 'site')] : [join(root, 'legacy'), rendered];
   const child = spawn(process.execPath, [
-    new URL('./serve-site.mjs', import.meta.url).pathname,
+    fileURLToPath(new URL('./serve-site.mjs', import.meta.url)),
     ...args,
   ], {
     env: { ...process.env, LISTEN: '', PORT: '0' },
