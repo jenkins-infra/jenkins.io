@@ -10,16 +10,11 @@ This allows the object to use those dependencies without knowing how to create o
 Jenkins uses link:https://github.com/google/guice[Google Guice] to manage dependency injection.
 When Jenkins creates an extension, Guice can automatically provide the dependencies declared by that extension.
 
-If you know Spring Boot's link:https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html[`@Autowired`] and link:https://www.geeksforgeeks.org/springboot/spring-component-annotation-with-example/[`@Component`], Jenkins uses Google Guice for the exact same idea.
+If you know Spring Boot's link:https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html[`@Autowired`] and link:https://www.geeksforgeeks.org/springboot/spring-component-annotation-with-example/[`@Component`], Jenkins uses Google Guice for a similar purpose.
 
 [NOTE]
 ====
-Jenkins uses jenkinsdoc:hudson.ExtensionFinder.GuiceFinder[ExtensionFinder.GuiceFinder] to discover extensions through the link:https://github.com/jglick/sezpoz[SezPoz] index.
-
-When you build a Jenkins plugin, the SezPoz annotation processor identifies elements annotated with `@Extension` and generates an index that is packaged into the plugin's JAR.
-This allows Jenkins to discover extensions without scanning every class at startup.
-
-Plugin developers do not need to interact with `GuiceFinder` or the SezPoz index directly.
+Jenkins uses jenkinsdoc:hudson.ExtensionFinder.GuiceFinder[ExtensionFinder.GuiceFinder] to discover extensions through the link:https://github.com/jglick/sezpoz[SezPoz] index and instantiate them using Guice.
 ====
 
 == Inject a dependency into an extension
@@ -46,16 +41,15 @@ import hudson.model.listeners.RunListener;
 import jakarta.inject.Inject;
 import jenkins.model.JenkinsLocationConfiguration;
 
-@Extension // Register the listener with Jenkins.
+@Extension
 public final class BuildUrlListener extends RunListener<Run<?, ?>> {
-    @Inject // Obtain the existing Jenkins location configuration.
+    @Inject
     private JenkinsLocationConfiguration location;
 
-    // Jenkins calls this method whenever a build starts.
     @Override
     public void onStarted(Run<?, ?> run, TaskListener listener) {
         String rootUrl = location.getUrl();
-        if (rootUrl != null) { // Skip the message if the Jenkins URL is not configured.
+        if (rootUrl != null) {
             listener.getLogger().println(
                     "Build details at " + rootUrl + run.getUrl());
         }
@@ -116,27 +110,43 @@ A Guice binding specifies which implementation to supply when a dependency of a 
 For example, suppose `BuildUrlListener` also needs to display a label identifying the build.
 A plugin can define a `BuildLabel` interface and provide an implementation that uses the full display name of the build.
 
-Create `BuildLabelModule.java` in the same package as `BuildUrlListener`.
+Create the following three files in the same package as `BuildUrlListener`.
 
+.BuildLabel.java
 [source,java]
 ----
 package io.jenkins.plugins.sample;
 
-import com.google.inject.AbstractModule;
-import hudson.Extension;
 import hudson.model.Run;
 
-interface BuildLabel {
+public interface BuildLabel {
     String format(Run<?, ?> run);
 }
+----
 
-final class FullBuildLabel implements BuildLabel {
+.FullBuildLabel.java
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.model.Run;
+
+public final class FullBuildLabel implements BuildLabel {
 
     @Override
     public String format(Run<?, ?> run) {
         return run.getFullDisplayName();
     }
 }
+----
+
+.BuildLabelModule.java
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import com.google.inject.AbstractModule;
+import hudson.Extension;
 
 @Extension
 public final class BuildLabelModule extends AbstractModule {
@@ -148,7 +158,7 @@ public final class BuildLabelModule extends AbstractModule {
 }
 ----
 
-Jenkins link:https://github.com/jenkinsci/jenkins/blob/4a2f5f24b94339ac50629fea5e8ccc499ffd5638/core/src/main/java/hudson/ExtensionFinder.java#L265-L283[discovers Guice modules] annotated with `@Extension` and installs its bindings in the Jenkins injector.
+Jenkins link:https://github.com/jenkinsci/jenkins/blob/4a2f5f24b94339ac50629fea5e8ccc499ffd5638/core/src/main/java/hudson/ExtensionFinder.java#L265-L283[discovers Guice modules] annotated with `@Extension` and installs their bindings in the Jenkins injector.
 
 The binding instructs Guice to supply a `FullBuildLabel` instance whenever a dependency of type `BuildLabel` is requested.
 
@@ -209,7 +219,7 @@ When an extension does not provide a dedicated accessor, use jenkinsdoc:hudson.E
 [source,java]
 ----
 JenkinsLocationConfiguration location =
-                    ExtensionList.lookupSingleton(JenkinsLocationConfiguration.class);
+                        ExtensionList.lookupSingleton(JenkinsLocationConfiguration.class);
 ----
 
 `ExtensionList.lookupSingleton()` throws an `IllegalStateException` if it finds no matching instance or more than one matching instance.
@@ -218,11 +228,12 @@ Looking up the dependency during execution keeps it out of the saved job configu
 
 === Retrieve a dependency from the Jenkins injector
 
-A configured object can also request a dependency directly from the Jenkins injector.
+A configured build step can request a dependency directly from the Jenkins injector.
+For example, a publisher implementing jenkinsdoc:jenkins.tasks.SimpleBuildStep[SimpleBuildStep] can retrieve the `BuildLabel` implementation registered earlier.
 
-For example, a publisher can use the `BuildLabel` binding defined earlier.
+The following code runs inside the publisher's `perform` method, where `run` represents the current build and `listener` provides access to its log.
 
-The following example uses link:https://google.github.io/guice/api-docs/6.0.0/javadoc/com/google/inject/Injector.html[`com.google.inject.Injector`] and jenkinsdoc:jenkins.model.Jenkins[`jenkins.model.Jenkins`] inside the publisher's `perform` method on the controller.
+The example requires imports for link:https://google.github.io/guice/api-docs/6.0.0/javadoc/com/google/inject/Injector.html[`com.google.inject.Injector`] and jenkinsdoc:jenkins.model.Jenkins[`jenkins.model.Jenkins`].
 
 [source,java]
 ----
@@ -245,25 +256,35 @@ Creating a separate injector with `Guice.createInjector()` would require supplyi
 
 === Inject members of an existing object
 
-Guice supports link:https://github.com/google/guice/wiki/Injections#on-demand-injection[on-demand injection] through link:https://google.github.io/guice/api-docs/6.0.0/javadoc/com/google/inject/Injector.html#injectMembers(java.lang.Object)[`Injector.injectMembers()`] for objects that have already been constructed.
+When an object is created outside Guice, its `@Inject` fields and methods are not processed automatically.
 
-For example, an existing object can declare a dependency using `@Inject`.
+Guice provides link:https://github.com/google/guice/wiki/Injections#on-demand-injection[on-demand injection] for such objects.
 
-[source,java]
-----
-@Inject
-private BuildLabel label;
-----
-
-Once the Jenkins injector is available, the object can request member injection.
+For example, consider an object created using `new` that declares a dependency on `BuildLabel`.
 
 [source,java]
 ----
-injector.injectMembers(this);
+public class BuildReport {
+
+    @Inject
+    private BuildLabel label;
+}
 ----
 
-Guice processes the annotated fields and methods of the existing instance without invoking its constructor again.
+After creating the object, use the Jenkins injector to supply its dependencies.
 
-If the object is persisted by Jenkins, keep runtime dependencies out of its saved configuration and restore them when needed.
+[source,java]
+----
+BuildReport report = new BuildReport();
+injector.injectMembers(report);
+----
 
-See link:/doc/developer/persistence/xstream-transient-fields/[XStream and transient fields] for guidance on handling runtime-only fields in persisted objects.
+Guice assigns a `BuildLabel` instance to the `label` field without invoking the constructor again.
+
+While `Injector.getInstance()` retrieves a dependency, `Injector.injectMembers()` supplies dependencies to an existing object.
+
+[NOTE]
+====
+If Jenkins persists an object, its injected dependencies may also be saved.
+See link:/doc/developer/persistence/xstream-transient-fields/[XStream and transient fields] for guidance on handling runtime-only fields.
+====
