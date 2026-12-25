@@ -11,12 +11,25 @@ $(function () {
   var svgAs = config.svgAs;
   var supportsCopy = window.navigator.clipboard;
 
+  var liveRegion;
+
+  function getLiveRegion() {
+    if (!liveRegion) {
+      liveRegion = document.createElement("span");
+      liveRegion.className = "ctc-live-region";
+      liveRegion.setAttribute("role", "status");
+      liveRegion.setAttribute("aria-live", "polite");
+      document.body.appendChild(liveRegion);
+    }
+    return liveRegion;
+  }
+
   [].slice
     .call(
       document.querySelectorAll(".ctc pre.highlight, .ctc .literalblock pre")
     )
     .forEach(function (pre) {
-      var code, language, lang, copy, toast, toolbox;
+      var code, language, lang, copy, toast, toolbox, wrapper;
       if (pre.classList.contains("highlight")) {
         code = pre.querySelector("code");
         if (!code) return;
@@ -32,7 +45,9 @@ $(function () {
         (code = document.createElement("code")).className =
           "language-console hljs";
         code.dataset.lang = "console";
-        code.appendChild(pre.firstChild);
+        while (pre.firstChild) {
+          code.appendChild(pre.firstChild);
+        }
         pre.appendChild(code);
       } else {
         return;
@@ -40,6 +55,7 @@ $(function () {
       (toolbox = document.createElement("div")).className = "source-toolbox";
       if (lang) toolbox.appendChild(lang);
       if (supportsCopy) {
+        (wrapper = document.createElement("span")).className = "copy-wrapper";
         (copy = document.createElement("button")).className = "copy-button";
         copy.type = "button";
         copy.setAttribute("title", "Copy to clipboard");
@@ -65,9 +81,11 @@ $(function () {
           copy.innerHTML = `<ion-icon size="large" name="copy-outline" class="copy-icon" aria-hidden="true"></ion-icon>`;
         }
         (toast = document.createElement("span")).className = "copy-toast";
+        toast.setAttribute("aria-hidden", "true");
         toast.appendChild(document.createTextNode("Copied!"));
-        copy.appendChild(toast);
-        toolbox.appendChild(copy);
+        wrapper.appendChild(copy);
+        wrapper.appendChild(toast);
+        toolbox.appendChild(wrapper);
       }
       pre.parentNode.appendChild(toolbox);
       if (copy)
@@ -77,6 +95,7 @@ $(function () {
   function extractCommands(text) {
     var cmds = [];
     var m;
+    CMD_RX.lastIndex = 0;
     while ((m = CMD_RX.exec(text)))
       cmds.push(m[1].replace(LINE_CONTINUATION_RX, "$1$2"));
     return cmds.join(" && ");
@@ -84,10 +103,15 @@ $(function () {
 
   function writeToClipboard(code) {
     var text = code.innerText.replace(TRAILING_SPACE_RX, "");
-    if (code.dataset.lang === "console" && text.startsWith("$ "))
-      text = extractCommands(text);
+    if (code.dataset.lang === "console") {
+      var commands = extractCommands(text);
+      if (commands) text = commands;
+    }
     window.navigator.clipboard.writeText(text).then(
       function () {
+        var status = getLiveRegion();
+        status.textContent = "";
+        status.textContent = "Copied to clipboard";
         this.classList.add("clicked");
         this.offsetHeight; // eslint-disable-line no-unused-expressions
         this.classList.remove("clicked");
