@@ -26,8 +26,46 @@ document.addEventListener("DOMContentLoaded", () => {
   let layout = null; // the copy's untransformed position in the lightbox
   let state = "closed"; // closed, opening, open, or closing
   let frame = null;
+  let openToken = 0; // incremented on open/close/cancel to ignore stale async callbacks
+  let activeGhost = null;
+  let activeScrim = null;
+  let activeCloseAnimations = [];
+  let touchY = null;
 
   const setVar = (name, value) => dialog.style.setProperty(name, value);
+
+  const resetDialog = () => {
+    dialog.replaceChildren();
+    dialog.classList.remove("app-lightbox--animating", "app-lightbox--dragging");
+    dialog.style.removeProperty("--app-lightbox-backdrop");
+    dialog.style.removeProperty("--app-lightbox-scale");
+  };
+
+  const clearTemporaryElements = () => {
+    const animations = activeCloseAnimations;
+    activeCloseAnimations = [];
+    animations.forEach((animation) => {
+      if (animation && typeof animation.cancel === "function") {
+        animation.cancel();
+      }
+    });
+    if (activeGhost) {
+      activeGhost.remove();
+      activeGhost = null;
+    }
+    if (activeScrim) {
+      activeScrim.remove();
+      activeScrim = null;
+    }
+  };
+
+  const clearState = () => {
+    source = null;
+    enlarged = null;
+    layout = null;
+    touchY = null;
+    state = "closed";
+  };
 
   // Move the copy so it covers the given rect, by transforming it from its layout position.
   const coverRect = (rect) => {
@@ -39,12 +77,16 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   // Animate the copy between two rects (read every frame) and fade the backdrop.
-  const animate = ({ from, to, fromBackdrop, toBackdrop }, done) => {
+  const animate = ({ from, to, fromBackdrop, toBackdrop, isActive }, done) => {
     cancelAnimationFrame(frame);
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const start = performance.now();
 
     const step = (now) => {
+      if (isActive && !isActive()) {
+        frame = null;
+        return;
+      }
       const t = reduceMotion ? 1 : Math.min((now - start) / duration, 1);
       const e = ease(t);
       const a = from();
@@ -59,6 +101,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (t < 1) {
         frame = requestAnimationFrame(step);
       } else {
+        frame = null;
         done();
       }
     };
@@ -66,39 +109,53 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const open = async (image) => {
-    if (state !== "closed") {
+    if (state !== "closed" || !enabled.matches) {
       return;
     }
+    const token = ++openToken;
     state = "opening";
     source = image;
 
     const picture = image.closest("picture");
     const copy = (picture || image).cloneNode(true);
-    enlarged = copy.tagName === "IMG" ? copy : copy.querySelector("img");
-    enlarged.classList.remove("app-lightbox__trigger");
-    enlarged.removeAttribute("tabindex");
-    enlarged.removeAttribute("role");
+    const copyImg = copy.tagName === "IMG" ? copy : copy.querySelector("img");
+    enlarged = copyImg;
+    copyImg.classList.remove("app-lightbox__trigger");
+    copyImg.removeAttribute("tabindex");
+    copyImg.removeAttribute("role");
     // Make sure it has its size before it is measured.
-    await enlarged.decode().catch(() => {});
+    await copyImg.decode().catch(() => {});
+
+    if (token !== openToken || state !== "opening" || !enabled.matches) {
+      if (token === openToken) {
+        clearState();
+      }
+      return;
+    }
 
     dialog.classList.add("app-lightbox--animating");
     setVar("--app-lightbox-backdrop", 0);
     setVar("--app-lightbox-scale", 1);
     dialog.replaceChildren(copy);
     dialog.showModal();
-    layout = enlarged.getBoundingClientRect();
-    coverRect(source.getBoundingClientRect());
-    source.style.visibility = "hidden";
+    layout = copyImg.getBoundingClientRect();
+    coverRect(image.getBoundingClientRect());
+    image.style.visibility = "hidden";
 
+    const isOpeningActive = () => token === openToken && state === "opening";
     animate(
       {
-        from: () => source.getBoundingClientRect(),
+        from: () => image.getBoundingClientRect(),
         to: () => layout,
         fromBackdrop: 0,
         toBackdrop: 1,
+        isActive: isOpeningActive,
       },
       () => {
-        enlarged.style.transform = "";
+        if (!isOpeningActive()) {
+          return;
+        }
+        copyImg.style.transform = "";
         dialog.classList.remove("app-lightbox--animating");
         state = "open";
       },
@@ -112,20 +169,52 @@ document.addEventListener("DOMContentLoaded", () => {
   let offset = 0;
   let settleTimer = null;
 
-  const close = () => {
-    if (state !== "open" && state !== "opening") {
+  const close = (options) => {
+    const immediate = Boolean(options && options.immediate === true);
+    if (state === "closed" || (!immediate && state === "closing")) {
       return;
     }
-    state = "closing";
+
+    const currentToken = ++openToken;
     clearTimeout(settleTimer);
+    settleTimer = null;
     offset = 0;
 
     cancelAnimationFrame(frame);
+    frame = null;
+
+    const closingSource = source;
+    const closingEnlarged = enlarged;
+    const closingLayout = layout;
+    const canAnimateClose =
+      !immediate &&
+      dialog.open &&
+      Boolean(closingSource && closingEnlarged && closingLayout);
+
+    if (!canAnimateClose) {
+      clearTemporaryElements();
+      if (dialog.open) {
+        dialog.close();
+      }
+      resetDialog();
+      if (closingSource) {
+        closingSource.style.visibility = "";
+      }
+      clearState();
+      return;
+    }
+
+    state = "closing";
+    // Capture focus ownership before dialog.close() drops focus while source is hidden.
+    const shouldRestoreFocus =
+      document.activeElement === dialog ||
+      (typeof dialog.contains === "function" &&
+        dialog.contains(document.activeElement));
 
     // Start from wherever the copy is now, including any shrink from scrolling.
-    const startRect = enlarged.getBoundingClientRect();
+    const startRect = closingEnlarged.getBoundingClientRect();
     const startBackdrop = parseFloat(getComputedStyle(dialog, "::backdrop").opacity);
-    const endRect = source.getBoundingClientRect();
+    const endRect = closingSource.getBoundingClientRect();
 
     // The page may still be scrolling (trackpad momentum), and the browser scrolls
     // on its own thread. A fixed overlay would lag a frame behind the page, so the
@@ -133,8 +222,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // with the original. Page coordinates don't change as the page scrolls.
     const ghost = document.createElement("div");
     ghost.className = "app-lightbox__ghost";
-    ghost.append(enlarged.closest("picture") || enlarged);
-    enlarged.style.transform = "";
+    ghost.append(closingEnlarged.closest("picture") || closingEnlarged);
+    closingEnlarged.style.transform = "";
     Object.assign(ghost.style, {
       left: `${startRect.left + window.scrollX}px`,
       top: `${startRect.top + window.scrollY}px`,
@@ -146,12 +235,11 @@ document.addEventListener("DOMContentLoaded", () => {
     scrim.className = "app-lightbox__scrim";
     scrim.style.opacity = startBackdrop;
 
+    activeGhost = ghost;
+    activeScrim = scrim;
     document.body.append(scrim, ghost);
     dialog.close();
-    dialog.replaceChildren();
-    dialog.classList.remove("app-lightbox--animating", "app-lightbox--dragging");
-    dialog.style.removeProperty("--app-lightbox-backdrop");
-    dialog.style.removeProperty("--app-lightbox-scale");
+    resetDialog();
 
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const timing = {
@@ -163,21 +251,43 @@ document.addEventListener("DOMContentLoaded", () => {
     const y = endRect.top - startRect.top;
     const scaleX = endRect.width / startRect.width;
     const scaleY = endRect.height / startRect.height;
-    scrim.animate([{ opacity: startBackdrop }, { opacity: 0 }], timing);
-    ghost
-      .animate(
-        [
-          { transform: "none" },
-          { transform: `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})` },
-        ],
-        timing,
-      )
-      .finished.finally(() => {
-        source.style.visibility = "";
-        ghost.remove();
-        scrim.remove();
-        enlarged = null;
-        state = "closed";
+    const scrimAnimation = scrim.animate(
+      [{ opacity: startBackdrop }, { opacity: 0 }],
+      timing,
+    );
+    scrimAnimation.finished.catch(() => {});
+    const ghostAnimation = ghost.animate(
+      [
+        { transform: "none" },
+        { transform: `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})` },
+      ],
+      timing,
+    );
+    activeCloseAnimations = [scrimAnimation, ghostAnimation];
+
+    ghostAnimation.finished
+      .catch(() => {})
+      .finally(() => {
+        if (currentToken !== openToken) {
+          return;
+        }
+        if (closingSource) {
+          closingSource.style.visibility = "";
+        }
+        clearTemporaryElements();
+        clearState();
+        if (
+          shouldRestoreFocus &&
+          enabled.matches &&
+          closingSource &&
+          closingSource.isConnected &&
+          closingSource.classList.contains("app-lightbox__trigger") &&
+          (document.activeElement === document.body ||
+            document.activeElement == null) &&
+          typeof closingSource.focus === "function"
+        ) {
+          closingSource.focus({ preventScroll: true });
+        }
       });
   };
 
@@ -214,7 +324,6 @@ document.addEventListener("DOMContentLoaded", () => {
     passive: true,
   });
 
-  let touchY = null;
   dialog.addEventListener("touchstart", (event) => {
     touchY = event.touches[0].clientY;
   });
@@ -267,8 +376,8 @@ document.addEventListener("DOMContentLoaded", () => {
         image.removeAttribute("role");
       }
     });
-    if (!enabled.matches && state === "open") {
-      close();
+    if (!enabled.matches && state !== "closed") {
+      close({ immediate: true });
     }
   };
   update();
