@@ -8,4 +8,103 @@ references:
   title: Hierarchical projects support
 - url: https://wiki.jenkins.io/display/JENKINS/Exposing+data+to+the+remote+API
   title: Exposing data to the remote API
+- url: /doc/developer/architecture/model/
+  title: High-level view of Jenkins architecture
 ---
+
+Jenkins structures its runtime state and persisted configuration around an object-oriented Java model rooted at the `jenkinsdoc:jenkins.model.Jenkins[Jenkins]` singleton.
+Understanding the core interfaces and base classes helps plugins navigate jobs, builds, and agents safely—especially when folders or nested item groups are present.
+
+== Core Type Hierarchy
+
+Most user-visible domain objects inherit from a shared set of abstractions:
+
+* `jenkinsdoc:hudson.model.ModelObject[ModelObject]`: Base interface for objects with a human-readable `getDisplayName()` rendered in the web UI.
+* `jenkinsdoc:hudson.model.Actionable[Actionable]`: Extends `AbstractModelObject` to allow `jenkinsdoc:hudson.model.Action[Action]` instances (persisted or transient) to attach data, side-panel links, and URL endpoints to jobs, builds, nodes, and the root controller.
+* `jenkinsdoc:hudson.model.ItemGroup[ItemGroup]` / `jenkinsdoc:hudson.model.ModifiableItemGroup[ModifiableItemGroup]`: Containers that hold child `Item` instances. Both `Jenkins` (the root) and folder plugins implement `ItemGroup`.
+* `jenkinsdoc:hudson.model.Item[Item]` / `jenkinsdoc:hudson.model.TopLevelItem[TopLevelItem]` / `jenkinsdoc:hudson.model.AbstractItem[AbstractItem]`: Named units managed inside an `ItemGroup` (such as Freestyle jobs, Pipelines, and folders).
+* `jenkinsdoc:hudson.model.Job[Job]` and `jenkinsdoc:hudson.model.Run[Run]`: A `Job` represents a runnable project definition, while each execution produces a `Run` (for example, `FreeStyleBuild` or `WorkflowRun`).
+* `jenkinsdoc:hudson.model.Node[Node]`, `jenkinsdoc:hudson.model.Computer[Computer]`, and `jenkinsdoc:hudson.model.Executor[Executor]`: `Node` holds the static configuration of the controller or an agent; `Computer` represents its runtime connection state; and `Executor` represents an execution slot running a build.
+
+For an architectural diagram showing how the model layer connects to Stapler, persistence, and Remoting, see link:/doc/developer/architecture/model/[Architecture: Model].
+
+== Hierarchical Projects and Item Lookup
+
+Plugins such as the Folders plugin nest `Item` instances inside `ItemGroup` containers rather than directly under `Jenkins`.
+Because an item's short `getName()` is only unique within its immediate parent `ItemGroup`, plugins should use `getFullName()` (for example, `team-a/service-api`) when storing or looking up references across restarts:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import edu.umd.cs.findbugs.annotations.CheckForNull;
+import hudson.model.Item;
+import hudson.model.Job;
+import jenkins.model.Jenkins;
+
+public class ItemLookupHelper {
+
+    @CheckForNull
+    public static Job<?, ?> findJob(String fullName) {
+        return Jenkins.get().getItemByFullName(fullName, Job.class); // <1>
+    }
+
+    public static String getCanonicalIdentifier(Item item) {
+        return item.getFullName(); // <2>
+    }
+}
+----
+<1> Always prefer `Jenkins.get().getItemByFullName(fullName, Class)` over `getItem(name)` so items nested inside folders are resolved properly and permission checks (`Item.READ`) are enforced.
+<2> Store `item.getFullName()` rather than `item.getName()` in persisted configuration or logs, and pass `item` as context to `getItemByFullName(relativeName, context, Class)` when resolving relative paths.
+
+== Exposing Model Data to the Remote API
+
+Any model object, `Action`, or `Run` can expose read-only fields and getters through Jenkins's `/api/json` and `/api/xml` endpoints by annotating the class with `staplerdoc:org.kohsuke.stapler.export.ExportedBean[@ExportedBean]` and selected getters with `staplerdoc:org.kohsuke.stapler.export.Exported[@Exported]`:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.model.Action;
+import org.kohsuke.stapler.export.Exported;
+import org.kohsuke.stapler.export.ExportedBean;
+
+@ExportedBean // <1>
+public class BuildMetricsAction implements Action {
+
+    private final int warningCount;
+
+    public BuildMetricsAction(int warningCount) {
+        this.warningCount = warningCount;
+    }
+
+    @Exported // <2>
+    public int getWarningCount() {
+        return warningCount;
+    }
+
+    @Override
+    public String getIconFileName() {
+        return null;
+    }
+
+    @Override
+    public String getDisplayName() {
+        return "Build Metrics";
+    }
+
+    @Override
+    public String getUrlName() {
+        return "metrics"; // <3>
+    }
+}
+----
+<1> Marks the class so Stapler's export API introspects its `@Exported` properties.
+<2> Exposes `warningCount` in `.../metrics/api/json` (and when included in parent build exports if `defaultVisibility` or `inline` is configured).
+<3> Binds the action at `<build-url>/metrics/`, where `<build-url>/metrics/api/json` serves the exported JSON payload.
+
+== Further Reading
+
+* link:/doc/developer/persistence/[Persistent Objects] — How model objects and `Action` instances are serialized to XML in `JENKINS_HOME` via XStream.
+* link:/doc/developer/handling-requests/[Handling Requests] — How Stapler binds model objects, views, and `do*` web methods to HTTP URLs.
+* link:/doc/developer/security/read-access/[Restricting HTTP Access to `AccessControlled` Objects] — Enforcing permissions on model objects with `StaplerProxy`.
