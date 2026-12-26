@@ -5,20 +5,172 @@ wip: true
 references:
 - title: Web Method
   url: https://wiki.jenkins.io/display/JENKINS/Web+Method
+- title: Stapler URL Binding Reference
+  url: https://github.com/stapler/stapler/blob/master/docs/reference.adoc
 ---
+
+In Jenkins, HTTP endpoints on model objects, descriptors, and actions are implemented as public Java methods—commonly called _web methods_—that Stapler invokes when a URL path matches.
+
+== Defining a Web Method
+
+By convention, any eligible `public` method whose name starts with `do` is bound to the matching lowercase URL segment (with the `do` prefix stripped):
+
+* `doRun(...)` handles `/<object>/run`.
+* `doIndex(...)` handles `/<object>/` when no further path segment is given (serving as the index handler).
+* `staplerdoc:org.kohsuke.stapler.WebMethod[@WebMethod]` assigns an explicit or non-identifier URL name (such as names containing dots or hyphens) to a `do*` method:
+
+[source,java]
+----
+import hudson.util.HttpResponses;
+import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.WebMethod;
+import org.kohsuke.stapler.verb.GET;
+
+@GET
+@WebMethod(name = "export.json") // <1>
+public HttpResponse doExportJson() {
+    return HttpResponses.okJSON();
+}
+----
+<1> Binds `/<object>/export.json` instead of the default `/<object>/exportJson`.
+
+== Restricting HTTP Verbs and Enforcing Security
+
+By default, a Stapler web method accepts any HTTP verb (`GET`, `POST`, and so on).
+Methods that change state or expose sensitive validation should restrict the allowed HTTP verb so Jenkins's CSRF crumb protection applies, and must check caller permissions:
+
+* `staplerdoc:org.kohsuke.stapler.verb.POST[@POST]` restricts the method to `POST` requests and causes Stapler to reject other verbs (such as `GET`) with `404`.
+  This is the recommended annotation for form validation and API endpoints.
+* `staplerdoc:org.kohsuke.stapler.verb.GET[@GET]` restricts the method to read-only `GET` requests.
+* `staplerdoc:org.kohsuke.stapler.interceptor.RequirePOST[@RequirePOST]` also requires `POST`, but renders a confirmation page allowing interactive users to resubmit the request via `POST` if they navigated with `GET`.
+
+See link:/doc/developer/security/form-validation/[Securely implementing form validation] for complete guidance on CSRF and permission checks in web methods.
+
+== Injecting Request Data via Parameters
+
+Stapler injects values into web method parameters automatically based on parameter annotations and parameter types.
+
+=== Query and Form Parameters (`@QueryParameter`)
+
+Use `staplerdoc:org.kohsuke.stapler.QueryParameter[@QueryParameter]` to bind an HTTP query parameter or `application/x-www-form-urlencoded` form parameter to a Java argument:
+
+[source,java]
+----
+import hudson.util.FormValidation;
+import jenkins.model.Jenkins;
+import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.POST;
+
+@POST
+public FormValidation doCheckName(
+        @QueryParameter(required = true) String value, // <1>
+        @QueryParameter(value = "trim", fixEmpty = true) String customName) { // <2>
+    Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+    if (value.isBlank()) {
+        return FormValidation.error("Name must not be empty");
+    }
+    return FormValidation.ok();
+}
+----
+<1> By default, Stapler uses the Java parameter name (`value`). Setting `required = true` rejects requests missing that parameter.
+<2> Specify `value = "..."` when the HTTP parameter name differs from the Java parameter name, and `fixEmpty = true` to convert empty strings (`""`) to `null`.
+
+Stapler automatically converts string values into common target types such as `int`, `boolean`, and `enum` values.
+
+=== HTTP Headers (`@Header`)
+
+Use `staplerdoc:org.kohsuke.stapler.Header[@Header]` to read an incoming HTTP request header:
+
+[source,java]
+----
+import hudson.util.HttpResponses;
+import jenkins.model.Jenkins;
+import org.kohsuke.stapler.Header;
+import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.verb.GET;
+
+@GET
+public HttpResponse doInspectClient(
+        @Header("User-Agent") String userAgent, // <1>
+        @Header(value = "X-Custom-Token", required = true) String token) { // <2>
+    Jenkins.get().checkPermission(Jenkins.READ);
+    return HttpResponses.plainText("Client: " + userAgent);
+}
+----
+<1> Injects the `User-Agent` header value, or `null` if absent.
+<2> Setting `required = true` throws a `ServletException` if the header is missing.
+
+=== Ancestor Objects (`@AncestorInPath`)
+
+Because Stapler traverses Jenkins's object hierarchy from `/` down to your action or descriptor, use `staplerdoc:org.kohsuke.stapler.AncestorInPath[@AncestorInPath]` to inject the nearest enclosing object of a given type along the request path (for example, a `jenkinsdoc:hudson.model.Job[Job]` or `jenkinsdoc:hudson.model.Item[Item]`):
+
+[source,java]
+----
+import hudson.model.Item;
+import hudson.util.FormValidation;
+import org.kohsuke.stapler.AncestorInPath;
+import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.POST;
+
+@POST
+public FormValidation doCheckBranch(
+        @AncestorInPath Item item, // <1>
+        @QueryParameter String value) {
+    if (item == null) { // <2>
+        return FormValidation.ok();
+    }
+    item.checkPermission(Item.CONFIGURE);
+    if (value == null || value.isBlank()) {
+        return FormValidation.warning("Specify a branch name");
+    }
+    return FormValidation.ok();
+}
+----
+<1> Equivalent to calling `req.findAncestorObject(Item.class)`.
+<2> Always handle `null`: when a descriptor method is invoked outside a job context (for example, under global system configuration), no `Item` ancestor exists in the URL path.
+
+=== `StaplerRequest2` and `StaplerResponse2`
+
+When you need lower-level access to the HTTP request or response—such as reading submitted JSON forms, inspecting paths, setting response headers, or streaming binary data—declare `staplerdoc:org.kohsuke.stapler.StaplerRequest2[StaplerRequest2]` and/or `staplerdoc:org.kohsuke.stapler.StaplerResponse2[StaplerResponse2]` as parameters:
+
+[source,java]
+----
+import jakarta.servlet.ServletException;
+import java.io.IOException;
+import jenkins.model.Jenkins;
+import net.sf.json.JSONObject;
+import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.StaplerResponse2;
+import org.kohsuke.stapler.verb.POST;
+
+@POST
+public void doConfigSubmit(StaplerRequest2 req, StaplerResponse2 rsp)
+        throws IOException, ServletException {
+    Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+    JSONObject formData = req.getSubmittedForm(); // <1>
+    String displayName = formData.optString("displayName", "");
+    // Persist configuration, then redirect
+    rsp.sendRedirect2("."); // <2>
+}
+----
+<1> `getSubmittedForm()` parses the structured form JSON payload submitted by Jenkins Jelly configuration forms.
+<2> `StaplerResponse2` provides Jakarta EE servlet response methods (such as `sendRedirect2(...)` and `setContentType(...)`).
+
+NOTE: `staplerdoc:org.kohsuke.stapler.StaplerRequest[StaplerRequest]` and `staplerdoc:org.kohsuke.stapler.StaplerResponse[StaplerResponse]` (based on `javax.servlet`) are deprecated in favor of `StaplerRequest2` and `StaplerResponse2` (based on `jakarta.servlet`).
+For JSON request bodies (`@JsonBody`), see link:/doc/developer/handling-requests/json/[Expose HTTP API with JSON content].
 
 == Changes in Jenkins 2.138.4 and Jenkins 2.154
 
 Web methods need to provide some indication that they are intended for Stapler routing:
 
-* Any applicable annotation recognized by Stapler, e.g., `@RequirePOST`.
-* Any inferable parameter type, e.g., `StaplerRequest`.
-* Any applicable parameter annotation, recognized by Stapler, e.g., `@AncestorInPath`.
-* Any declared exception type implementing `HttpResponse`, e.g., `HttpResponseException`.
+* Any applicable annotation recognized by Stapler, for example, `@RequirePOST` or `@POST`.
+* Any inferable parameter type, for example, `StaplerRequest2`.
+* Any applicable parameter annotation recognized by Stapler, for example, `@AncestorInPath` or `@QueryParameter`.
+* Any declared exception type implementing `HttpResponse`, for example, `HttpResponseException`.
 * A return type implementing `HttpResponse`.
 
 If none of these indicators are present, the method will no longer be invoked by Stapler as a web method starting in Jenkins 2.138.4 and Jenkins 2.154.
-Some examples:
+Some examples that are rejected:
 
 [source,java]
 ----
@@ -26,7 +178,7 @@ public void doRun()
 public String doRun(String foo) throws Exception
 ----
 
-When the SECURITY-595 fix prevents access to a URL, a warning message is written to the Jenkins log that looks similar to the following:
+When the `SECURITY-595` fix prevents access to a URL, a warning message is written to the Jenkins log that looks similar to the following:
 
 ----
 WARNING: New Stapler routing rules result in the URL "/example" no longer being allowed. If you consider it safe to use, add the following to the whitelist: "method hudson.model.Hudson doExample". Learn more: https://www.jenkins.io/redirect/stapler-routing
@@ -36,14 +188,6 @@ Administrators can follow the instructions to make the method or field work on t
 
 * Add any of the indicators listed in the previous section that would make your method routable.
 * Annotate the web method `@StaplerDispatchable`.
-  You may need to add a dependency to the `io.jenkins.stapler:io.jenkins.stapler` library to make this annotation available.
+  You may need to add a dependency to the `io.jenkins.stapler:jenkins-stapler-support` library to make this annotation available.
 
-
-////
-TODO:
-AncestorInPath
-Header
-QueryParameter
-StaplerRequest
-StaplerResponse
-////
+See link:/doc/developer/handling-requests/stapler-accessible-type/[Making Objects Accessible via Stapler] for details on routable getters and return types.
