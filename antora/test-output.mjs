@@ -47,6 +47,9 @@ for (const { label, line, home, patches, routes: listing } of routes.lines) {
   for (const variable of ['ITEM_ROOTDIR', 'JENKINS_HOME', 'ITEM_FULL_NAME', 'ITEM_FULLNAME']) {
     assert.ok(properties.includes(`\${${variable}}`), `Missing literal ${variable} in ${line}`)
   }
+  for (const page of [html(listing['book/glossary/']), properties]) {
+    assert.match(page.split('</head>')[0], /\/jquery\.min\.js"[\s\S]*\/anchor\.min\.js"/, `Missing anchor scripts in ${line}`)
+  }
   const syntaxRoute = listing['book/pipeline/syntax/']
   const syntax = html(syntaxRoute)
   const jenkinsfile = html(listing['book/pipeline/jenkinsfile/'])
@@ -63,6 +66,7 @@ assert.match(blueOceanStart, /href="[^"]*\/css\/font-awesome\.min\.css"/)
 assert.match(blueOceanStart, /class="fa icon-note"/)
 assert.ok(read('doc/lts/_', 'fonts/fontawesome-webfont.woff2').length)
 assert.match(dockerHtml, /<script type="module" src="[^"]*\/js\/site-shell\.mjs"><\/script>/)
+assert.doesNotMatch(dockerHtml, /\/(?:jquery|anchor)\.min\.js"/)
 assert.match(dockerHtml, /href="[^"]*\/css\/code-copy\.css"/)
 assert.match(read('doc/lts/_', 'js/site-shell.mjs'), /from '\.\/code-copy\.mjs'/)
 assert.match(dockerHtml, /<link rel="stylesheet" href="[^"]*\/css\/theme\.css">/)
