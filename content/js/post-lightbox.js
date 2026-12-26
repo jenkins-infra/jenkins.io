@@ -183,12 +183,10 @@ document.addEventListener("DOMContentLoaded", () => {
     frame = null;
 
     const closingSource = source;
-    const closingEnlarged = enlarged;
-    const closingLayout = layout;
     const canAnimateClose =
       !immediate &&
       dialog.open &&
-      Boolean(closingSource && closingEnlarged && closingLayout);
+      Boolean(closingSource && enlarged && layout);
 
     if (!canAnimateClose) {
       clearTemporaryElements();
@@ -211,7 +209,7 @@ document.addEventListener("DOMContentLoaded", () => {
         dialog.contains(document.activeElement));
 
     // Start from wherever the copy is now, including any shrink from scrolling.
-    const startRect = closingEnlarged.getBoundingClientRect();
+    const startRect = enlarged.getBoundingClientRect();
     const startBackdrop = parseFloat(getComputedStyle(dialog, "::backdrop").opacity);
     const endRect = closingSource.getBoundingClientRect();
 
@@ -221,8 +219,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // with the original. Page coordinates don't change as the page scrolls.
     const ghost = document.createElement("div");
     ghost.className = "app-lightbox__ghost";
-    ghost.append(closingEnlarged.closest("picture") || closingEnlarged);
-    closingEnlarged.style.transform = "";
+    ghost.append(enlarged.closest("picture") || enlarged);
+    enlarged.style.transform = "";
     Object.assign(ghost.style, {
       left: `${startRect.left + window.scrollX}px`,
       top: `${startRect.top + window.scrollY}px`,
