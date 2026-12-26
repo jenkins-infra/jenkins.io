@@ -205,7 +205,7 @@ kubectl create -f jenkins-02-volume.yaml
 [#create-a-deployment]
 *Step 4:* Create a Deployment file named 'jenkins-03-deployment.yaml' and copy the following deployment manifest.
 
-[source,yaml]
+[source,yaml,subs="attributes+"]
 ----
 apiVersion: apps/v1
 kind: Deployment
@@ -233,9 +233,7 @@ spec:
       serviceAccountName: jenkins-admin
       containers:
         - name: jenkins
-          image: jenkins/jenkins:lts
-          # OPTIONAL: check for new floating-tag LTS releases whenever the pod is restarted:
-          imagePullPolicy: Always
+          image: jenkins/jenkins:{jenkins-docker-stable}-jdk21
           resources:
             limits:
               memory: "2Gi"
@@ -276,11 +274,10 @@ spec:
 In this Jenkins Kubernetes deployment we have used the following:
 
 [arabic]
-. The Jenkins container version is referenced in the example YAML above by a floating tag `lts`, so the optional `imagePullPolicy: Always` line is added to pull and deploy a new LTS image release (if it exists) *whenever* the pod is restarted. Otherwise, the currently deployed version is used after restart (and there's no other way to tell Kubernetes to pull a newer image, short of locating and deleting the old one from the node's cache).
-  * Note that "whenever the pod is restarted" includes events such as a server reboot or the restart requested in Web-UI to apply downloaded plugin updates.
-  * Kubernetes automatically uses this policy by default if the `:latest` image tag is specified, or none is specified at all (then the `:latest` image tag is automatically defaulted).
-  * For predictable and deterministic updates, use the version-based image tags instead. Search https://hub.docker.com/r/jenkins/jenkins/tags for the ones currently served.
-  * Consider an image tag like `lts-jdk21` to avoid surprises when the Jenkins core switches to using a newer JDK (usually they are backwards compatible, but...) or stay with `lts` for indefinite hands-off maintenance approach.
+. The Jenkins container version is pinned in the example YAML above with a version tag, such as `{jenkins-docker-stable}-jdk21`, so the same image is deployed every time the pod is restarted.
+  * To upgrade, change the tag to a newer one and re-apply the manifest. Search https://hub.docker.com/r/jenkins/jenkins/tags for the ones currently served.
+  * The JDK suffix (`-jdk21`) avoids surprises when the Jenkins core switches to using a newer JDK.
+  * If you prefer a floating tag such as `lts-jdk21`, add `imagePullPolicy: Always` to the container so a new image is pulled whenever the pod is restarted (including a server reboot or a restart requested from the Web UI). Otherwise, the image already cached on the node keeps being used.
 . The `spec:/strategy:/type: Recreate` requires that Kubernetes first stops the old container instance, then starts a new one a few seconds later, whenever a restart is requested such as pulling in a new Jenkins version.
 . 'securityContext' for Jenkins pod to be able to write to the local persistent volume.
   * Note that `fsGroup` specifies the group ID used for mounted filesystem access,
