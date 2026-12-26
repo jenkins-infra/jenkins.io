@@ -1,5 +1,5 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { parseFragment, serialize } from 'parse5';
 import { linkTo, productionOrigin, renderAsciiDoc, splitFrontmatter } from './content.mjs';
 
@@ -83,7 +83,7 @@ export async function loadBlog(contentDir, legacyOrigin, assets, authoredPages =
 
   const posts = [];
   const redirects = [];
-  for (const file of (await readdir(join(contentDir, 'blog'), { recursive: true })).sort()) {
+  for (const file of (await readdir(join(contentDir, 'blog'), { recursive: true })).map((path) => path.replaceAll(sep, '/')).sort()) {
     if (!file.endsWith('.adoc')) continue;
     const source = `blog/${file}`;
     const match = basename(file).match(/^(\d{4})-(\d{2})-(\d{2})-(.+)\.adoc$/);
