@@ -3,6 +3,12 @@ title: Views
 layout: developerchapter
 wip: true
 references:
+- url: https://github.com/stapler/stapler/blob/master/docs/reference.adoc
+  title: Stapler URL Binding Reference
+- url: https://reports.jenkins.io/core-taglib/jelly-taglib-ref.html
+  title: Jenkins Core Jelly Taglib Reference
+- url: https://github.com/stapler/stapler/blob/master/docs/jelly-taglib-ref.adoc
+  title: Stapler Jelly Taglib Reference
 - url: https://wiki.jenkins.io/display/JENKINS/Basic+guide+to+Jelly+usage+in+Jenkins
   title: Basic guide to Jelly usage in Jenkins
 - url: /doc/developer/crowdin/crowdin-integration/
@@ -16,17 +22,156 @@ references:
 - url: https://weekly.ci.jenkins.io/design-library/
   title: Design Library Plugin
   description: This plugin contains several example uses and reference implementations of UI elements
-- url: https://wiki.jenkins.io/display/JENKINS/Hyperlinks+in+HTML
-  title: Getting hyperlinks in HTML output right # TODO make guide
 - url: /doc/developer/security/xss-prevention/
   title: Preventing Cross-Site Scripting in Jelly views
 ---
 
+Jenkins renders its web user interface using _views_ attached to Java model objects (such as `Action`, `Descriptor`, `Job`, and `Run`).
+When link:/doc/developer/handling-requests/routing/[Stapler] routes an HTTP request to a model object, it looks up a matching view template—written in either *Jelly* or *Groovy*—from the classpath resources corresponding to that object's Java class.
+
 For reference on the Jelly tag libraries available in Jenkins, see link:/doc/developer/development-environment/taglibs/[Taglibs].
 
-## Debugging Tips and Tricks
+== Jelly and Groovy Views
 
-The following static fields can be set to `true` (e.g. via Script Console) while Jenkins is running to enable various debugging aids:
+Jenkins supports two view templating engines under `src/main/resources/<package>/<ClassName>/`:
+
+[cols="1,2,2",options="header"]
+|===
+|Aspect |Jelly (`.jelly`) |Groovy (`.groovy`)
+
+|Syntax
+|XML templates using Apache JEXL expressions (`+${...}+`) and XML namespaces (`jelly:core`, `jelly:stapler`, `/lib/layout`, `/lib/form`)
+|Groovy scripts using `MarkupBuilder`-style DSL and `namespace(...)` imports (such as `lib.LayoutTagLib`, `lib.FormTagLib`)
+
+|Internationalization
+|Full support via `+.properties+` resource bundles and `+${%key}+` expressions (see link:/doc/developer/internationalization/i18n-jelly-views/[Internationalizing Messages in Jelly Views])
+|Supported via `_("key")`, though Jelly is preferred for localized UIs (see link:/doc/developer/internationalization/i18n-groovy-views/[Internationalizing Messages in Groovy Views])
+
+|IDE Support and Safety
+|XML schema validation in IDEs and automatic HTML escaping with `<?jelly escape-by-default='true'?>`
+|Full Groovy language expressiveness for complex conditional or programmatic rendering
+
+|Recommended Use
+|Standard plugin pages, configuration forms (`config.jelly`), and reusable UI fragments
+|Views that require complex iteration or logic awkward to express in XML
+|===
+
+IMPORTANT: Always include `<?jelly escape-by-default='true'?>` at the top of every `.jelly` file so interpolated JEXL expressions are HTML-escaped automatically.
+See link:/doc/developer/security/xss-prevention/[Preventing Cross-Site Scripting in Jelly views] for details.
+
+== How Stapler Resolves Views
+
+Views are placed in `src/main/resources` in a directory matching the model class's package and simple name.
+For example, views for `io.jenkins.plugins.sample.SampleAction` live in `src/main/resources/io/jenkins/plugins/sample/SampleAction/`.
+
+=== URL-to-View Mapping and Inheritance
+
+When Stapler finishes traversing URL segments and lands on a model object (`it`):
+
+* **Index view (`index.jelly` / `index.groovy`):** Served when no further path segment remains (for example, `/sample/`), unless the class defines a `doIndex(...)` web method (which takes precedence over `index.*`).
+* **Named views (`<name>.jelly` / `<name>.groovy`):** Served when the next path segment matches the view filename (for example, `/sample/details` renders `details.jelly`).
+* **Convention views (`config.jelly`, `global.jelly`, `help.jelly`):** Resolved by Jenkins when rendering configuration forms for `Describable` instances, `Descriptor` global settings, and inline field help.
+* **Inheritance lookup:** If a view is not found in the concrete class's resource directory, Stapler searches up its superclass and interface directories. This allows subclasses to inherit shared fragments or override specific views.
+
+=== Built-In Context Variables
+
+Inside a Jelly or Groovy view, Jenkins and Stapler automatically expose several variables:
+
+* `it`: The model object currently being rendered.
+* `app`: The `jenkinsdoc:jenkins.model.Jenkins[Jenkins]` root singleton.
+* `h`: The `jenkinsdoc:hudson.Functions[Functions]` helper utility (commonly used for permission checks, formatting, and resource URLs).
+* `descriptor` and `instance`: Available inside `Describable` configuration forms (`config.jelly`).
+* `request2` and `response2`: The active `StaplerRequest2` and `StaplerResponse2` objects.
+
+=== Composing Partial Views (`<st:include>`)
+
+Use `<st:include>` from `jelly:stapler` to reuse partial fragments—either from the current object or from a related object such as a parent job or build:
+
+[source,xml]
+----
+<st:include page="sidepanel.jelly" it="${it.project}" optional="true" />
+<st:include page="details-fragment.jelly" />
+----
+
+Setting `optional="true"` tells Stapler to skip the include silently if the target object does not define that view.
+
+== Page Layout Tags (`/lib/layout`)
+
+Standard full-page views wrap their markup in `<l:layout>` from `/lib/layout` so the page integrates with the Jenkins header, breadcrumbs, sidebar, and theme.
+
+=== Core Layout Tags
+
+* `<l:layout>`: Outermost wrapper for an HTML page.
+  * `title` (required): Sets the HTML `<title>` and page heading context.
+  * `permission` / `permissions`: Enforces a permission check against `it` before rendering the page (for example, `+permission="${it.READ}"+` or `+permission="${app.ADMINISTER}"+`).
+    See link:read-only/[Read only view] for handling `SYSTEM_READ` and `EXTENDED_READ`.
+  * `type`: Controls the page grid: `two-column` (default, with sidebar and main content), `one-column` (full width), or `full-screen`.
+* `<l:header>`: Places custom `<meta>`, `<style>`, or `<script>` elements into the HTML `<head>` (prefer `<l:header>` and `<st:adjunct>` over the deprecated `css` attribute on `<l:layout>`).
+* `<l:side-panel>`: Defines the left navigation column in a `two-column` layout.
+  Typically contains `<l:tasks>` with `<l:task href="..." icon="..." title="..." />` entries using link:symbols/[Jenkins Symbols], or includes a parent object's `sidepanel.jelly`.
+* `<l:main-panel>`: Defines the primary content area of the page.
+  Supports an optional `width` attribute (`default`, `narrow`, or `wide`).
+
+=== Jelly Layout Example
+
+`src/main/resources/io/jenkins/plugins/sample/SampleAction/index.jelly`:
+
+[source,xml]
+----
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:st="jelly:stapler" xmlns:l="/lib/layout">
+    <l:layout title="${it.displayName}" permission="${it.project.READ}"> <!--1-->
+        <st:include page="sidepanel.jelly" it="${it.project}" optional="true" /> <!--2-->
+        <l:side-panel>
+            <l:tasks>
+                <l:task icon="symbol-refresh" href="refresh" title="Refresh" /> <!--3-->
+            </l:tasks>
+        </l:side-panel>
+        <l:main-panel>
+            <h1>${it.displayName}</h1>
+            <p>Target project: ${it.project.fullDisplayName}</p>
+        </l:main-panel>
+    </l:layout>
+</j:jelly>
+----
+<1> Enforces `READ` permission on `it.project` (an `Item`, such as a `Job`) before rendering the page.
+<2> Optionally pulls in the parent project's existing side panel tasks.
+<3> Renders a sidebar action using a Jenkins Symbol icon (`symbol-refresh`).
+
+=== Groovy Layout Example
+
+`src/main/resources/io/jenkins/plugins/sample/SampleAction/index.groovy`:
+
+[source,groovy]
+----
+def l = namespace(lib.LayoutTagLib)
+def st = namespace("jelly:stapler")
+
+l.layout(title: it.displayName, permission: it.project.READ) {
+    st.include(page: "sidepanel.jelly", it: it.project, optional: true)
+    l.side_panel {
+        l.tasks {
+            l.task(icon: "symbol-refresh", href: "refresh", title: "Refresh")
+        }
+    }
+    l.main_panel {
+        h1(it.displayName)
+        p("Target project: ${it.project.fullDisplayName}")
+    }
+}
+----
+
+== Further Topics
+
+* link:read-only/[Read only view] — Supporting `SystemRead` and `ExtendedRead` permissions in views.
+* link:exposing-bundled-resources/[Exposing bundled resources] — Serving CSS, JavaScript, adjuncts, and static assets.
+* link:symbols/[Symbols] and link:icon-path-to-icon-class-migration/[Icon path to icon class migration] — Using Jenkins SVG Symbols instead of legacy icon paths.
+* link:table-to-div-migration/[Table to div migration] — Modernizing form layouts away from HTML tables.
+* link:/doc/developer/forms/jelly-form-controls/[Jelly form controls] — Building configuration forms with `/lib/form`.
+
+== Debugging Tips and Tricks
+
+The following static fields can be set to `true` (e.g., via Script Console) while Jenkins is running to enable various debugging aids:
 
 `org.kohsuke.stapler.jelly.JellyFacet.TRACE`::
 Jelly will emit XML comments that help understand Jelly view composition from fragments.
