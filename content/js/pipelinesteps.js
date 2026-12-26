@@ -111,6 +111,7 @@
       code.textContent = label;
       expander.appendChild(plus);
       expander.appendChild(code);
+      expander.setAttribute(INITIALIZED_ATTR, "true");
 
       const setExpanded = function (expanded, sourceButton) {
         const hadFocus = document.activeElement === sourceButton;
