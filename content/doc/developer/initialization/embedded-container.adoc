@@ -1,10 +1,152 @@
 ---
 layout: developersection
+title: Embedded Winstone
 summary: Why java -jar jenkins.war works
 references:
 - url: "https://github.com/jenkinsci/winstone/"
   title: "Winstone-Jetty on GitHub"
-wip: true
+- url: "https://github.com/jenkinsci/jenkins/blob/master/war/src/main/java/executable/Main.java"
+  title: "executable.Main in Jenkins core"
 ---
 
-= Embedded Winstone
+Jenkins bundles *Winstone* as its default embedded servlet container so you can run `java -jar jenkins.war` directly without deploying to an external container.
+See the link:/doc/book/platform-information/support-policy-servlet-containers/[Servlet Container Support Policy] for details on container support levels.
+
+== What is Winstone?
+
+Winstone is a command-line interface (CLI) wrapper around Jetty maintained in the link:https://github.com/jenkinsci/winstone[jenkinsci/winstone] repository.
+It implements Servlet 5.0 (Jakarta EE 9 / `jakarta.servlet.*`), WebSocket (JSR-356), and HTTP/2 support via Jetty.
+
+Winstone was originally created as a from-scratch servlet container by Rick Knowles with a straightforward CLI.
+After upstream development halted, maintaining a custom servlet implementation became impractical, so the servlet container internals were replaced with Jetty while keeping the existing CLI interface (originally referred to as Winstone 2.0).
+
+== How Jenkins Integrates Winstone
+
+In Jenkins core, Winstone is packaged inside `jenkins.war` as `executable/winstone.jar` (configured in `war/pom.xml`) and bootstrapped through the `executable` package in the `war` module:
+
+. Running `java -jar jenkins.war` invokes link:https://github.com/jenkinsci/jenkins/blob/master/war/src/main/java/executable/Main.java[`executable.Main`].
+. Before delegating to Winstone, `executable.Main` handles Jenkins-specific flags such as `--paramsFromStdIn`, `--version`, `--extractedFilesFolder`, `--explodedWar`, `--pluginroot`, and `--enable-future-java`.
+. `executable.Main` prepends `--warfile=<path to jenkins.war>`, defaults `--webroot` to `+${JENKINS_HOME}/war+` when not explicitly provided, extracts the bundled `winstone.jar` from the WAR archive, and invokes `winstone.Launcher` with the remaining arguments.
+. Winstone extracts the web application, configures the Jetty listeners, and starts the servlet context.
+. Jetty initializes the Jenkins web application through `hudson.WebAppMain` (`jakarta.servlet.ServletContextListener`), which is registered in `jenkins-core`'s `META-INF/web-fragment.xml`.
+
+== Using Winstone and Deployment Choices
+
+=== Running Jenkins
+
+Start Jenkins directly from the WAR file:
+
+[source,bash]
+----
+java [JVM options] -jar jenkins.war [Winstone options]
+----
+
+For example, to start Jenkins on port `9090`:
+
+[source,bash]
+----
+java -jar jenkins.war --httpPort=9090
+----
+
+See link:/doc/book/installing/war-file/[WAR file] and link:/doc/book/installing/initial-settings/[Initial Settings] for administrator-focused startup examples (including TLS/HTTP/2 setups and Windows/Linux service configuration).
+
+=== Running Winstone Standalone
+
+Winstone can also run any standalone web application by supplying either a WAR file or an already-exploded webroot directory:
+
+- Auto-detect WAR file or webroot directory:
++
+[source,bash]
+----
+java -jar winstone.jar <webroot or warfile>
+----
+- Run a single WAR file:
++
+[source,bash]
+----
+java -jar winstone.jar --warfile=<location of warfile> [options]
+----
+- Run a locally exploded web archive:
++
+[source,bash]
+----
+java -jar winstone.jar --webroot=<location of webroot> [options]
+----
+
+== Configuration File
+
+Although a configuration file is optional, Winstone can load startup options from a Java properties file so you do not have to pass the same flags on every run.
+
+At startup, Winstone looks for `winstone.properties` in the current working directory (or at the path given by `--config`).
+It loads the properties from that file, overrides them with any options supplied on the command line, and then starts the container.
+
+== Command-Line Options
+
+Run `java -jar jenkins.war --usage` or `--help` to print all options supported by the bundled Winstone version.
+
+[NOTE]
+====
+Winstone validates command-line options at startup and fails with an `IllegalArgumentException` if an unrecognized option is passed.
+The table below highlights commonly used options and is not exhaustive; see the link:https://github.com/jenkinsci/winstone#command-line-options[Winstone README] and link:/doc/book/installing/initial-settings/[Initial Settings] for the full set of options.
+====
+
+[WARNING]
+====
+Sensitive options passed on the command line (such as `--httpsKeyStorePassword` or `--argumentsRealm.passwd.<user>`) are visible to other local users in process listings (for example, `ps`).
+Pass sensitive parameters via `--paramsFromStdIn` (handled by `executable.Main`) or a permissions-restricted properties file instead.
+====
+
+[cols="2,3", options="header"]
+|===
+| Option | Description
+
+| `--webroot=<folder>`
+| Sets the document root folder. When launched through `jenkins.war`, defaults to `+${JENKINS_HOME}/war+`.
+
+| `--warfile=<file>`
+| Sets the location of the WAR file to extract from. Automatically prepended by `executable.Main` when running `jenkins.war`.
+
+| `--config=<file>`
+| Loads configuration properties from the specified file. Default is `./winstone.properties`.
+
+| `--prefix=<path>`
+| Adds a URL path prefix to all URLs (for example, `--prefix=/jenkins`). Default is none.
+
+| `--httpPort=<port>`
+| Sets the HTTP listening port (`-1` to disable). Default is `8080`.
+
+| `--httpListenAddress=<address>`
+| Sets the HTTP listening address. Default is all interfaces.
+
+| `--httpsPort=<port>`
+| Sets the HTTPS listening port (`-1` to disable). Disabled by default.
+
+| `--httpsKeyStore=<path>`
+| Location of the SSL KeyStore file. No keystore is loaded unless this option is set.
+
+| `--httpsKeyStorePassword=<password>`
+| Password for the SSL KeyStore file. Default is `null`.
+
+| `--httpsRedirectHttp`
+| Redirects HTTP requests to HTTPS (requires both `--httpPort` and `--httpsPort`).
+
+| `--http2Port=<port>`
+| Sets the HTTP/2 listening port (`-1` to disable). Disabled by default.
+
+| `--logfile=<path>`
+| Redirects log messages to the specified file.
+
+| `--debug=<level>`
+| Sets the level of Winstone debug messages (`1`–`9`). Default is `5` (`INFO` level).
+
+| `--controlPort=<port>`
+| Sets the shutdown/control port (`-1` to disable; disabled by default). Not intended for production use because it has no security controls.
+
+| `--usage` / `--help`
+| Prints usage instructions and available options.
+|===
+
+== Related Documentation and Development
+
+- *Operational configuration*: For configuring Winstone options on Linux packages, see link:/doc/book/system-administration/systemd-services/[Managing systemd services]. For running Winstone behind Nginx, Apache, or HAProxy, see link:/doc/book/system-administration/reverse-proxy-configuration-with-jenkins/[Reverse proxy configuration].
+- *Releases and licensing*: See link:https://github.com/jenkinsci/winstone/releases[Winstone releases on GitHub] for version history and the link:https://github.com/jenkinsci/winstone#license[Winstone README] for its LGPL-2.1 / CDDL dual-licensing details.
