@@ -5,6 +5,14 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const ROADMAP_JS_PATH = path.resolve(__dirname, "..", "content", "js", "roadmap.js");
+const ROADMAP_TEMPLATE_PATH = path.resolve(
+  __dirname,
+  "..",
+  "content",
+  "project",
+  "roadmap",
+  "index.html.haml"
+);
 const ROADMAP_YML_PATH = path.resolve(
   __dirname,
   "..",
@@ -15,12 +23,14 @@ const ROADMAP_YML_PATH = path.resolve(
 );
 
 const ROADMAP_JS_SOURCE = fs.readFileSync(ROADMAP_JS_PATH, "utf8");
+const ROADMAP_TEMPLATE_SOURCE = fs.readFileSync(ROADMAP_TEMPLATE_PATH, "utf8");
 
-function loadRoadmapLabelNames() {
+function loadRoadmapLabels() {
   const yml = fs.readFileSync(ROADMAP_YML_PATH, "utf8");
   const lines = yml.split(/\r?\n/);
   const labels = [];
   let inLabels = false;
+  let current = null;
   for (const line of lines) {
     if (line.trim() === "labels:") {
       inLabels = true;
@@ -30,16 +40,23 @@ function loadRoadmapLabelNames() {
       if (/^[a-zA-Z]/.test(line)) {
         break;
       }
-      const match = line.match(/^-\s*name:\s*(\S+)\s*$/);
-      if (match) {
-        labels.push(match[1]);
+      const nameMatch = line.match(/^-\s*name:\s*(\S+)\s*$/);
+      if (nameMatch) {
+        current = { name: nameMatch[1], displayName: "" };
+        labels.push(current);
+        continue;
+      }
+      const displayMatch = line.match(/^\s+displayName:\s*(.+?)\s*$/);
+      if (displayMatch && current) {
+        current.displayName = displayMatch[1].replace(/^["']|["']$/g, "");
       }
     }
   }
   return labels;
 }
 
-const CANONICAL_LABELS = loadRoadmapLabelNames();
+const CANONICAL_LABEL_ENTRIES = loadRoadmapLabels();
+const CANONICAL_LABELS = CANONICAL_LABEL_ENTRIES.map((label) => label.name);
 
 function createClassList(classes) {
   const set = new Set(classes);
@@ -489,4 +506,51 @@ test("handles SecurityError thrown by history.replaceState without breaking filt
   h.setCheckedLabels(["security"]);
   assert.doesNotThrow(() => h.context.filterRoadmap());
   assert.deepEqual(h.getVisibleInitiatives(), ["Security Item", "Both Item"]);
+});
+
+test("roadmap template associates every filter checkbox with a matching label", () => {
+  const lines = ROADMAP_TEMPLATE_SOURCE.split(/\r?\n/);
+  const inputIndexes = lines
+    .map((line, idx) => (line.trimStart().startsWith("%input") ? idx : -1))
+    .filter((idx) => idx !== -1);
+
+  assert.equal(inputIndexes.length, 1, "expected a single filter %input template line");
+  const inputIdx = inputIndexes[0];
+  const labelLine = lines[inputIdx - 1];
+  const inputLine = lines[inputIdx];
+  const textLine = lines[inputIdx + 1];
+
+  const indentOf = (line) => line.length - line.trimStart().length;
+  const labelIndent = indentOf(labelLine);
+  const inputIndent = indentOf(inputLine);
+  const textIndent = indentOf(textLine);
+
+  assert.match(
+    labelLine.trim(),
+    /^%label\{:for\s*=>\s*"initiative-label-#\{label\.name\}"\}$/,
+    "checkbox must be inside a %label matching initiative-label-#{label.name}"
+  );
+  assert.ok(inputIndent > labelIndent, "%input must be indented inside %label");
+  assert.equal(
+    textIndent,
+    inputIndent,
+    "displayName must be a sibling of %input inside %label, not a child of void %input"
+  );
+  assert.equal(textLine.trim(), "= label.displayName");
+  assert.match(inputLine, /:type\s*=>\s*"checkbox"/);
+  assert.match(inputLine, /:class\s*=>\s*"initiative-selector"/);
+  assert.match(inputLine, /:id\s*=>\s*"initiative-label-#\{label\.name\}"/);
+  assert.match(inputLine, /:onclick\s*=>\s*"filterRoadmap\(\)"/);
+});
+
+test("roadmap.yml defines unique label IDs and non-empty display names", () => {
+  assert.ok(CANONICAL_LABEL_ENTRIES.length >= 8);
+  const seenIds = new Set();
+  for (const label of CANONICAL_LABEL_ENTRIES) {
+    assert.ok(label.name.length > 0, "label name must be non-empty");
+    assert.ok(label.displayName.length > 0, `label ${label.name} must have a displayName`);
+    const id = `initiative-label-${label.name}`;
+    assert.ok(!seenIds.has(id), `duplicate checkbox id: ${id}`);
+    seenIds.add(id);
+  }
 });
