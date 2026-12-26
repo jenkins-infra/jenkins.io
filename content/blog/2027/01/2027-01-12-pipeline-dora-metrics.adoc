@@ -1,0 +1,163 @@
+---
+layout: post
+title: "Delivery metrics from the builds Jenkins already runs"
+tags:
+- plugins
+- pipeline
+- metrics
+- dora
+authors:
+- bisman-singh
+description: "How the Pipeline DORA Metrics plugin works out four of DORA's metrics from Jenkins builds, and how it tells deployments from CI builds"
+opengraph:
+  image: /images/post-images/2027/01/pipeline-dora-metrics/dashboard-stage-mode.png
+---
+
+Getting delivery numbers out of Jenkins often means running a second system next to it.
+That can be a metrics platform with services of its own, such as link:https://devlake.apache.org/[Apache DevLake], or a hosted service that Jenkins reports to.
+
+I wanted the numbers to come from the builds Jenkins already has.
+plugin:pipeline-dora-metrics[Pipeline DORA Metrics] is the plugin I maintain for that.
+It shows how often you deploy, how long a change takes to go out, how often a deployment fails and how long it takes to recover.
+It is free and MIT licensed, and it installs from *Manage Jenkins > Plugins* on Jenkins 2.541.3 or newer.
+
+image::/images/post-images/2027/01/pipeline-dora-metrics/dashboard-stage-mode.png["The DORA Metrics dashboard with the production stage box checked. Four cards under Throughput and Instability show each metric with its level and a sparkline, a Build Failure Rate line sits under Change Fail Rate, and a line under the cards names the pattern that decides which builds are deployments", role=rounded]
+
+The cards add up every job you can read.
+This test Jenkins gets 1.3 deployments a day and an Elite for it, while none of its jobs reaches one a day alone.
+For one job, open its own *DORA Metrics* tab.
+
+== What a build knows
+
+For each finished build the plugin reads the result, the duration, the commits and the stages that ran.
+From that it counts deployments and failed ones, and times how long commits wait to go out and how long a failure lasts.
+It cannot see production after a build ends, so a deployment that went out green and broke production later counts as a success.
+
+== Before you install
+
+* Everything is kept in one SQLite database in `JENKINS_HOME`, so there is no database server to set up.
+It belongs on local disk.
+If `JENKINS_HOME` is on a network share such as NFS, the link:https://github.com/jenkinsci/pipeline-dora-metrics-plugin#how-it-works[README] shows how to move it.
+* Back the database up only while Jenkins is stopped.
+* Each finished build is written on a background thread, and a build waits five seconds at most for its own write.
+* About five minutes after the plugin first starts, it imports the last 30 days of builds from disk.
+Until then the cards can show N/A.
+On a large controller that is a lot of builds to read, so lower *Build History Import (days)* before it starts.
+* Administrators find the dashboard under *Status Information* on the *Manage Jenkins* page.
+Everyone else opens it at `/dora-metrics/` under the Jenkins URL and sees only the jobs they can read.
+
+== The four numbers
+
+The plugin works out four of DORA's five metrics and uses DORA's current names.
+Deployment Frequency, Change Lead Time and Failed Deployment Recovery Time sit under Throughput, and Change Fail Rate under Instability.
+The fifth, Deployment Rework Rate, is left out, because Jenkins cannot tell whether a deployment was unplanned work after an incident.
+
+By default every successful build counts as a deployment.
+Until you tell the plugin which builds are deployments, as the next section shows, the cards show CI numbers under DORA's names and levels.
+
+== Counting deployments, not builds
+
+When deploys run in jobs of their own, point the job, folder and branch filters at those jobs.
+Jobs outside the job and folder filters are no longer recorded and leave the rankings too.
+If no deploy job checks out the code, lead time shows N/A.
+
+When the same jobs build, test and deploy, check *Count Deployments From a Production Stage* under *Manage Jenkins > System > Pipeline DORA Metrics*.
+It is off by default, so what counts as a deployment stays the same until you check it.
+
+With the box checked, a deployment is a build that ran a stage matching *Production Stage Pattern*.
+CI and pull request builds that skip the deploy stage stop counting, and so does a build whose deploy stage was aborted.
+A freestyle job has no stages, so its builds count when the job name matches.
+
+The default pattern looks for a stage name with `deploy`, `promote`, `rollout` or `ship` and also `prod`, `production`, `prd` or `live`, in any order.
+`Deploy to production`, `prod-deploy`, `Promote to prd` and `Go live deploy` match.
+`Deploy to pre-prod`, `Approve prod deploy` and `Rollback prod deploy` do not.
+
+It only knows those English words.
+It misses many names in other languages, and it misses `Release to production`.
+It also counts some steps around a deploy, such as `Smoke test prod after deploy`.
+Once builds are recorded, the form lists which of their stages the pattern matches.
+
+image::/images/post-images/2027/01/pipeline-dora-metrics/settings-stage-pattern.png["The Production Stage Pattern field with the default pattern in it, and under it the line Matches the recorded stages Deploy to production and Promote to production", role=rounded]
+
+The setting is read when the figures are worked out, so checking or unchecking it recounts past periods too.
+Each new stage name is tested against the pattern once, in the background, and the dashboard says how many builds are still waiting.
+
+== What the numbers mean with the box checked
+
+* *Deployment Frequency* is successful deployments per day of the period.
+Unstable deployments are not counted in it.
+* *Change Lead Time* is the median time from the earliest commit since the job's previous successful deployment to the end of the next one.
+Commits of builds that deployed nothing count toward the next successful deployment.
+* *Failed Deployment Recovery Time* is the median time from the start of the first failed deployment in a row to the end of that job's next successful one.
+With the default pattern a stage with `rollback` in its name does not end it.
+* *Change Fail Rate* is failed deployments as a share of all deployments.
+DORA asks how many deployments needed immediate intervention, such as a rollback or a hotfix, so a failed pipeline is only a stand-in for that.
+
+A deployment failed when its deploy stage failed and no retry of it passed or ended unstable.
+It also failed when the deploy passed and the build failed later, in a `Verify` stage for example.
+The plugin cannot see whether a failed deploy stage changed production, so it counts as a failed deployment either way.
+
+The dashboard keeps *Build Failure Rate* under the Change Fail Rate card.
+It is the share of builds that failed, the CI number, and it stays in view next to the deployment one.
+
+Each number gets a level from Elite to Low, by thresholds you can change.
+The defaults come from DORA's 2023 report, where the levels describe groups of survey answers and not a grade for one number.
+The 2025 report has no such levels, so take them as a rough mark and watch how your own numbers move.
+
+== Checking the numbers
+
+The figures are counts and medians over your own builds, so a small job can be checked by hand.
+The link:https://github.com/jenkinsci/pipeline-dora-metrics-plugin/blob/main/docs/getting-started.md[getting started guide] walks through one job build by build, with the box and without it.
+
+The dashboard above is from a test Jenkins with synthetic builds, and its figures match a separate calculation from the same builds.
+With the box checked, the 160 builds in its 30 days held 49 deployments, of which 38 passed, 5 ended unstable and 6 failed.
+That made Change Fail Rate 12.2%, and only the 38 that passed went into Deployment Frequency.
+Build Failure Rate next to it was 14.6%, 23 failed of the 158 builds that passed, ended unstable or failed.
+
+== Pipelines and stages
+
+The dashboard also ranks pipelines by duration, by failure rate, by how often the result flips and by how much faster they got.
+For stages it lists the slowest and the most failing, grouped by name across jobs.
+These lists are for finding a pipeline or a stage to fix, not for comparing teams.
+They count builds and stages, not deployments, with the box checked or not.
+
+image::/images/post-images/2027/01/pipeline-dora-metrics/rankings.png["The lower part of the DORA Metrics dashboard. Tables list the slowest, most failing, most improved and flakiest pipelines, then the slowest and most failing stages, each with its count of builds or runs", role=rounded]
+
+A REST API under `/dora-api/` gives the figures as JSON, and the builds behind them export as CSV.
+Every setting also works through plugin:configuration-as-code[Configuration as Code].
+
+== What it does not do
+
+* There are no team or service figures.
+The dashboard adds up every job you can read, so its Deployment Frequency rises with the number of jobs.
+DORA's metrics are best read for one application at a time, and the job tab is the closest the plugin gets.
+* It covers one controller.
+Nothing combines the figures of several.
+* It has no input from incident or monitoring tools.
+* Lead time needs a checkout in the same job.
+A deploy job that does not check out the code adds deployments but no lead time.
+* With the box checked, lead times are usually longer, because the commits of CI builds wait for the next deployment.
+* The filters and the box are global.
+Changing them changes everyone's numbers, past periods included.
+Builds that finished while the job or folder filter left their job out were not recorded, and only *Import history* adds them.
+* With few values, one build can move a median a lot.
+
+== Reading it from an MCP client
+
+With the plugin:mcp-server[MCP Server] plugin installed, version 0.231 or later, an MCP client can read the same JSON through four read-only tools.
+An older MCP Server has to be updated too, or this plugin does not load.
+The plugin manager does that by itself.
+The tools run as the signed-in Jenkins user and count only the jobs that user can read.
+
+== Feedback, and where to start
+
+I am the only maintainer so far, and the first release was in May 2026.
+The next few weeks are for feedback and fixes, not new features.
+
+* Does the default pattern miss a deploy stage name in your pipelines, or catch one it should not?
+* Where CI and deploy run in separate jobs, lead time is missing today.
+How do you link the two?
+* Should new installs start with the box checked?
+
+Replies are welcome in the forum topic under this post, or as an issue in the link:https://github.com/jenkinsci/pipeline-dora-metrics-plugin/issues[plugin repository].
+For code, small issues carry the link:https://github.com/jenkinsci/pipeline-dora-metrics-plugin/labels/good%20first%20issue[good first issue] label, and each one says where to start and how to test it.
