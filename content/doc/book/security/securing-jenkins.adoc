@@ -14,33 +14,79 @@ endif::[]
 
 = Securing Jenkins
 
-Securing Jenkins has two aspects to it.
+Securing Jenkins requires protecting two areas simultaneously: **access control** (who can authenticate and what actions they are permitted to perform) and **platform hardening** (isolating build execution, network boundaries, credentials, and browser security).
+Use this guide as an end-to-end production hardening checklist for Jenkins controllers and agents.
 
-* Access control, which ensures users are authenticated when accessing Jenkins
-  and their activities are authorized.
-* Protecting Jenkins against external threats
+== Threat model overview
 
+The Jenkins controller is the control plane of your delivery pipeline:
+
+* **Controller compromise compromises everything:** Any user or build running directly on the built-in node (inside the controller JVM) can read `$JENKINS_HOME`—including encryption keys (`master.key`, `hudson.util.Secret`), credential stores, and connected agent channels.
+* **Isolate build execution from the controller:** Configure `0` executors on the built-in node so untrusted build workloads only execute on isolated build agents; see link:/doc/book/security/controller-isolation/[Controller Isolation] and link:/doc/book/security/controller-isolation/agent-to-controller/[Agent-to-Controller Access Control].
+* **Treat Job/Configure access carefully:** Users who can edit build definitions or Pipelines can invoke tools and inspect workspace secrets available to those jobs; combine RBAC boundaries with link:/doc/book/security/build-authorization/[Access Control for Builds].
+
+[[access-control]]
 == Access Control
 
-You should lock down the access to Jenkins UI so that users are authenticated
-and appropriate set of permissions are given to them. This setting is
-controlled mainly by two axes:
+Authentication and authorization are configured along two independent axes under **Manage Jenkins > Security**:
 
-* *Security Realm*, which determines users and their passwords, as well as what
-  groups the users belong to.
-* *Authorization Strategy*, which determines who has access to what.
+* **Security Realm (Authentication):** Verifies user identity and group memberships. For production instances, integrate an enterprise identity provider such as link:https://plugins.jenkins.io/ldap/[LDAP], Active Directory, link:https://plugins.jenkins.io/saml/[SAML 2.0], or link:https://plugins.jenkins.io/oic-auth/[OpenID Connect]. If you use **Jenkins' own user database**, keep **Allow users to sign up** disabled.
+* **Authorization Strategy (Permissions):** Controls who can access views, configure jobs, manage credentials, or administer Jenkins. Replace the initial *Logged-in users can do anything* mode with fine-grained least privilege using link:https://plugins.jenkins.io/matrix-auth/[Matrix Authorization Strategy] or link:https://plugins.jenkins.io/role-strategy/[Role-based Authorization Strategy].
 
-These two axes are orthogonal, and need to be individually configured. For
-example, you might choose to use external LDAP or Active Directory as the
-security realm, and you might choose "everyone full access once logged in" mode
-for authorization strategy. Or you might choose to let Jenkins run its own user
-database, and perform access control based on the permission/user matrix.
+Follow these access-control defaults:
 
+* Never enable **Anyone can do anything**, and avoid granting **Overall/Read** or view permissions to `anonymous` unless the instance is intentionally public (for example, an open-source CI portal).
+* Never grant **Overall/Administer** to the broad `authenticated` group when using matrix or role-based strategies.
+* Separate administrative duties from day-to-day job management and folder administration.
 
-* link:/doc/book/installing/war-file/[Quick and Simple Security] --- if you are running Jenkins like `java -jar jenkins.war` and only need a very simple setup
-* link:/doc/book/security/managing-security/[Standard Security Setup] --- discusses the most common setup of letting Jenkins run its own user database and do finer-grained access control
-* https://wiki.jenkins.io/display/JENKINS/Apache+frontend+for+security[Apache frontend for security] --- run Jenkins behind Apache and perform access control in Apache instead of Jenkins
-* link:/doc/book/system-administration/authenticating-scripted-clients/[Authenticating scripted clients] --- if you need to programmatically access security-enabled Jenkins web UI, use BASIC auth
-* link:/doc/book/security/managing-security/#authorization[Matrix-based security] --- Granting and denying finer-grained permissions
+See link:/doc/book/security/access-control/[Access Control] and link:/doc/book/security/managing-security/[Standard Security Setup] for step-by-step configuration details.
+For automated clients, always authenticate with per-user **API tokens** rather than user passwords (see link:/doc/book/system-administration/authenticating-scripted-clients/[Authenticating scripted clients]).
 
-In addition to access control of users, link:../build-authorization[access control for builds] limits what builds can do, once started.
+== Web, protocol, and browser protections
+
+Jenkins ships with core defenses that must remain enabled in production:
+
+* **CSRF Protection:** Keep the default **Crumb Issuer** enabled so state-changing POST requests require a valid per-session CSRF crumb. Do not disable CSRF protection to accommodate legacy scripts; migrate callers to API tokens instead (see link:/doc/book/security/csrf-protection/[CSRF Protection]).
+* **Content Security Policy (CSP):** Keep UI CSP enforcement enabled (enabled by default in Jenkins 2.591+) to mitigate XSS risks, and configure a dedicated **Resource Root URL** when serving HTML reports, workspaces, or archived artifacts so user-generated content runs on a separate origin (see link:/doc/book/security/csp/[Content Security Policy], link:/doc/book/security/configuring-content-security-policy/[Configuring Content Security Policy], and link:/doc/book/security/user-content/[Rendering User Content]).
+* **Markup Formatter:** Leave the markup formatter set to **Plain text** unless an HTML formatter with strict sanitization is explicitly required (see link:/doc/book/security/markup-formatter/[Markup Formatter]).
+* **Agent-to-Controller security:** Keep Agent-to-Controller Access Control enabled so agents cannot read arbitrary controller files or invoke unauthorized controller commands (see link:/doc/book/security/controller-isolation/agent-to-controller/[Agent-to-Controller Access Control]).
+* **Legacy protocols:** Disable unused legacy agent protocols and prefer WebSocket or mutually authenticated TLS inbound TCP agent connections.
+
+== Network and TLS termination
+
+Never expose an unencrypted HTTP Jenkins controller directly to untrusted networks:
+
+* **Terminate TLS at a reverse proxy or load balancer:** Enforce HTTPS with TLS 1.2 or newer (or TLS 1.3), redirect plain HTTP to HTTPS, and restrict direct firewall access to the Jenkins controller HTTP port (`8080` by default).
+* **Forward proxy headers accurately:** Pass `Host`, `X-Forwarded-Proto`, `X-Forwarded-For`, and `X-Forwarded-Port` (or `X-Forwarded-Host`) from your proxy so Jenkins generates correct redirect URLs and passes reverse-proxy health checks (see link:/doc/book/system-administration/reverse-proxy-configuration-with-jenkins/[Reverse proxy configuration]).
+* **Isolate agent traffic:** Restrict inbound JNLP/TCP agent ports (`50000` by default) to known agent subnets, or route inbound agent connections over HTTPS using WebSocket agents so only the HTTPS endpoint needs exposure.
+* **Lock down host files:** Ensure `$JENKINS_HOME` is readable only by the `jenkins` OS user (with backups encrypted at rest) and verify systemd override permissions as described in link:/doc/book/system-administration/systemd-services/[Managing systemd services].
+
+== Credentials hygiene and script security
+
+* **Store secrets in Credentials, never in source control:** Use the Jenkins Credentials store and inject secrets at build time with `withCredentials` or the `credentials()` helper in `Jenkinsfile` (never echo secrets or pass them as plain-text build parameters).
+* **Scope credentials tightly:** Store credentials inside specific Jenkins folders and configure **Domain** restrictions so unrelated jobs cannot access sensitive deployment tokens (see link:/doc/book/security/credentials/[Credentials] and link:/doc/book/security/securing-org-folders-and-multibranch-pipelines/[Securing Organization Folder and Multibranch Pipeline Credentials]).
+* **Protect build environments and parameters:** Avoid passing untrusted parameters directly into shell commands or sensitive environment variables; see link:/doc/book/security/securing-builds/[Securing Builds] and link:/doc/book/security/environment-variables/[Handling Environment Variables].
+* **Enforce Script Security:** Keep the Groovy sandbox active for Pipelines and only approve safe, minimal method signatures in **Manage Jenkins > In-process Script Approval** (see link:/doc/book/managing/script-approval/[In-process Script Approval]).
+* **Rotate tokens and stay current:** Periodically audit and revoke unused user API tokens, SSH keys, and service credentials, and track Jenkins core and plugin link:/security/vulnerabilities/[security advisories].
+
+== Production hardening checklist
+
+[cols="28%,72%",options="header",]
+|===
+|Area |Recommended production baseline
+
+|Controller executors
+|Set built-in node executors to `0`; run builds only on isolated agents or containers.
+
+|Authentication & authorization
+|Use LDAP/SAML/OIDC with Matrix or Role-Based Authorization; disable self-signup and anonymous read.
+
+|Web & session security
+|Keep CSRF protection and CSP enabled; configure a Resource Root URL for archived artifacts.
+
+|Network & transport
+|Serve UI behind HTTPS/TLS 1.2+ reverse proxy; restrict agent TCP ports or use WebSocket agents.
+
+|Secrets & scripts
+|Scope credentials to folders/domains; rotate API tokens; keep Groovy sandbox and Script Approval strict.
+|===
