@@ -118,13 +118,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const picture = image.closest("picture");
     const copy = (picture || image).cloneNode(true);
-    const copyImg = copy.tagName === "IMG" ? copy : copy.querySelector("img");
-    enlarged = copyImg;
-    copyImg.classList.remove("app-lightbox__trigger");
-    copyImg.removeAttribute("tabindex");
-    copyImg.removeAttribute("role");
+    enlarged = copy.tagName === "IMG" ? copy : copy.querySelector("img");
+    enlarged.classList.remove("app-lightbox__trigger");
+    enlarged.removeAttribute("tabindex");
+    enlarged.removeAttribute("role");
     // Make sure it has its size before it is measured.
-    await copyImg.decode().catch(() => {});
+    await enlarged.decode().catch(() => {});
 
     if (token !== openToken || state !== "opening" || !enabled.matches) {
       if (token === openToken) {
@@ -138,7 +137,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setVar("--app-lightbox-scale", 1);
     dialog.replaceChildren(copy);
     dialog.showModal();
-    layout = copyImg.getBoundingClientRect();
+    layout = enlarged.getBoundingClientRect();
     coverRect(image.getBoundingClientRect());
     image.style.visibility = "hidden";
 
@@ -155,7 +154,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!isOpeningActive()) {
           return;
         }
-        copyImg.style.transform = "";
+        enlarged.style.transform = "";
         dialog.classList.remove("app-lightbox--animating");
         state = "open";
       },
