@@ -48,10 +48,8 @@ export async function loadPublicFiles(contentDir, pages, { releaseHistory, ltsRo
   const routes = new Set(pages.filter(({ redirect, kind }) =>
     !redirect && !['not-found', 'download-template', 'plugin-template'].includes(kind)).map(({ route }) => route));
   if (ltsRoutes) {
-    const inventory = JSON.parse(await readFile(ltsRoutes, 'utf8'));
-    for (const { routes: version } of inventory.lines) {
-      for (const route of Object.values(version)) routes.add(route);
-    }
+    const { lines: [newest] } = JSON.parse(await readFile(ltsRoutes, 'utf8'));
+    for (const route of Object.values(newest.routes)) routes.add(route);
   }
   files.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
