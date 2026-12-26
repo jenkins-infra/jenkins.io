@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { parse } from 'parse5';
 
 const output = resolve(process.argv[2] ?? 'build/react');
@@ -24,7 +24,7 @@ assert.ok(!routes.some((route) => /^\/doc\/(?:book|tutorials|lts)\//.test(route)
 const pageFile = (route) => decodeURIComponent(route.slice(1)) + (route.endsWith('/') ? 'index.html' : '');
 const paths = (await readdir(output, { recursive: true, withFileTypes: true }))
   .filter((entry) => entry.isFile())
-  .map(({ parentPath, name }) => relative(output, join(parentPath, name)));
+  .map(({ parentPath, name }) => relative(output, join(parentPath, name)).replaceAll(sep, '/'));
 assert.deepEqual(paths.filter((path) => path.endsWith('.html')).sort(), routes.map(pageFile).sort());
 
 function* elements(node) {
