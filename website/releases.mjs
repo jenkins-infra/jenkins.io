@@ -138,20 +138,6 @@ const packages = [
     'https://pkg.openindiana.org/hipster/en/search.shtml?token=jenkins-core-weekly', true],
 ];
 
-export const cloudProviders = [
-  ['aws', 'Jenkins with AWS CodeBuild and AWS CodeDeploy', 'https://aws.amazon.com/blogs/devops/setting-up-a-ci-cd-pipeline-by-integrating-jenkins-with-aws-codebuild-and-aws-codedeploy/', '#FF9900'],
-  ['azure', 'Jenkins quickstarts, tutorials, samples, and resources for Azure', 'https://docs.microsoft.com/en-us/azure/developer/jenkins/', '#0b61ca'],
-  ['google-cloud', 'Using Jenkins for distributed builds on Compute Engine', '/doc/tutorials/tutorials-for-installing-jenkins-on-Google-Cloud/', '#34a853'],
-  ['civo', 'Jenkins one-click deployment on Civo Kubernetes', 'https://github.com/civo/kubernetes-marketplace/tree/master/jenkins', '#239DFF'],
-  ['oracle', 'Set up Jenkins for cloud deployments in Oracle Cloud', 'https://docs.oracle.com/en/solutions/cicd-pipeline/', '#C74634'],
-  ['bitnami', 'Images for Amazon Web Services, Azure, and Google Cloud', 'https://bitnami.com/stack/jenkins/cloud', '#00577B'],
-  ['cloudzy', 'Jenkins one-click deployment on Cloudzy', 'https://cloudzy.com/marketplace/jenkins', '#040B1A'],
-  ['pethost', 'Jenkins one-click deployment on Pethost', 'https://pethost.dev/templates/jenkins/', '#0E0E0E'],
-  ['simafri', 'Self-host Jenkins on a Simafri managed VPS', 'https://www.simafri.com/en/guides/self-host-jenkins/', '#0066BF'],
-  ['hostim', 'Jenkins one-click deployment on Hostim', 'https://hostim.dev/docs/templates/jenkins/', '#171717'],
-  ['weeny-cloud', 'Jenkins one-click deployment on Weeny.Cloud', 'https://weeny.cloud/deploy/jenkins', '#101815'],
-];
-
 export async function loadReleases(contentDir, _legacyOrigin, assets, { checksumFor = loadWarChecksum } = {}) {
   const read = (source) => readFile(join(contentDir, source), 'utf8');
   async function optional(source) {
@@ -161,13 +147,14 @@ export async function loadReleases(contentDir, _legacyOrigin, assets, { checksum
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  const [weeklyYaml, ltsYaml, configurations, latest, stable, contributors] = await Promise.all([
+  const [weeklyYaml, ltsYaml, configurations, latest, stable, contributors, cloudProvidersYaml] = await Promise.all([
     read(changelogData('weekly')),
     read(changelogData('lts')),
     optional(changelogData('tested_configurations')),
     optional('_tmp/latestCore.txt'),
     optional('_tmp/latestLTSCore.txt'),
     optional('_data/indexpage/thank_you.yml'),
+    read('_data/download/cloud_providers.yml'),
   ]);
   const today = new Date().toISOString().slice(0, 10);
   const configs = parse(configurations ?? '') ?? {};
@@ -266,8 +253,12 @@ export async function loadReleases(contentDir, _legacyOrigin, assets, { checksum
   }
   const source = 'download/index.html.haml';
   const { metadata } = splitFrontmatter(await read(source), source);
-  pages.push({ route: '/download/', source, metadata, kind: 'release-download', lines, contributors: parse(contributors ?? '') ?? [] });
-  for (const image of ['coffee', ...packages.map(([image]) => image), ...cloudProviders.map(([image]) => image)]) {
+  const cloudProviders = parse(cloudProvidersYaml);
+  pages.push({
+    route: '/download/', source, metadata, kind: 'release-download', lines, cloudProviders,
+    contributors: parse(contributors ?? '') ?? [],
+  });
+  for (const image of ['coffee', ...packages.map(([image]) => image), ...cloudProviders.map(({ image }) => image)]) {
     assets.add(`images/symbols/${image}.svg`);
   }
   assets.add('images/windows/protected-your-pc-1.png');
