@@ -1,5 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { parseFragment, serialize } from 'parse5';
 import { parse } from 'yaml';
 import { productionOrigin, renderAsciiDoc, splitFrontmatter } from './content.mjs';
@@ -63,7 +63,7 @@ ${entries.length ? `<lastBuildDate>${published(entries[0].date)}</lastBuildDate>
 export async function loadSecurity(contentDir, legacyOrigin, assets) {
   const read = (source) => readFile(join(contentDir, source), 'utf8');
   const sources = (await readdir(join(contentDir, 'security'), { recursive: true }))
-    .filter((file) => /\.(?:adoc|ad)$/.test(file)).sort().map((file) => `security/${file}`);
+    .filter((file) => /\.(?:adoc|ad)$/.test(file)).map((file) => `security/${file.replaceAll(sep, '/')}`).sort();
   const [documents, catalog] = await Promise.all([
     Promise.all(sources.map(async (source) => ({
       source, route: routeFor(source), ...loadFrontmatter(await read(source), source),

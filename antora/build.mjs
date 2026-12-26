@@ -55,7 +55,7 @@ function readGit(commit, path) {
 
 function extract(commit, directory, ...paths) {
   mkdirSync(directory, { recursive: true })
-  execFileSync('tar', ['-xf', '-', '-C', directory], { input: git('archive', commit, ...paths) })
+  execFileSync('tar', ['-xf', '-'], { cwd: directory, input: git('archive', commit, ...paths) })
 }
 
 function releasesAt(commit) {
