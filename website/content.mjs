@@ -43,12 +43,46 @@ const shellAssets = [
   'images/logo-title-opengraph.png', 'favicon.ico',
 ];
 
+// Keep each syntax in a separate AsciiDoc listing so Copy only sees one Jenkinsfile.
+function pipelineBlock(_, fence, body, offset) {
+  const listing = (code, role) => `[source,groovy${role ? `,role=${role}` : ''}]\n${fence}\n${code}${fence}`;
+  // The style guide uses "Script", while the tour also uses "Scripted".
+  const parts = body.split(/^\/\/ (Declarative|Script(?:ed)?)(?: Pipeline| Not Defined)? \/\/[ \t]*\n/m);
+  if (parts[0].trim()) return listing(body);
+
+  const variants = new Map();
+  for (let i = 1; i < parts.length; i += 2) {
+    const syntax = parts[i] === 'Declarative' ? 'declarative' : 'scripted';
+    if (variants.has(syntax)) return listing(body);
+    if (parts[i + 1].trim()) variants.set(syntax, parts[i + 1]);
+  }
+  const declarative = variants.get('declarative');
+  const scripted = variants.get('scripted');
+  if (!declarative || !scripted) return listing(declarative ?? scripted ?? body);
+
+  // A page can contain several examples. Give each pair its own native radio group.
+  return `++++
+<fieldset class="pipeline-example">
+<legend class="visually-hidden">Pipeline syntax</legend>
+<label><input type="radio" name="pipeline-${offset}" value="declarative" checked> Declarative</label>
+<label><input type="radio" name="pipeline-${offset}" value="scripted"> Scripted</label>
+++++
+
+${listing(declarative, 'declarative')}
+
+${listing(scripted, 'scripted')}
+
+++++
+</fieldset>
+++++`;
+}
+
 export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes = {}, localRoutes, pluginLinks, transform, outline = false } = {}) {
   // Replace the Awestruct-only feedback include with a separate, static React component.
   const feedback = /^\s*'''\n\+\+\+\+\ninclude::_partials\/_feedback-footer\.html\[\]\n\+\+\+\+\s*$/m;
   const hasFeedback = feedback.test(body);
   let source = body.replace(feedback, '')
-    .replace(/^\[pipeline\](?=\n-{4,}\n)/gm, '[source,groovy]');
+    .replace(/^\[pipeline\]\n(-{4,})\n([\s\S]*?)^\1$/gm, pipelineBlock);
   if (/^include::/m.test(source)) throw new Error(`Unsupported include in ${route}`);
   if (pluginLinks) {
     source = source.replace(/(?<![\w\\-])plugin:([\w.-]+)\[((?:\\.|[^\]])*)\]/g,
