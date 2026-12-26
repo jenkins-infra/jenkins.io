@@ -80,10 +80,7 @@ export async function loadProjects(contentDir, legacyOrigin, assets = new Set())
 
   function render(body, route, outline = false) {
     const input = body.replace(/^include::doc\/book\/blueocean\/_blue-ocean-status\.adoc\[\]$/gm, () => blueOceanStatus)
-      .replace(/(image::)\.\.\/project\/election-walkthrough-screenshots\//g, '$1/project/election-walkthrough-screenshots/')
-      .replace(/\b(plugin|jira):([\w.-]+)\[([^\]\n]*)\]/g, (_, macro, id, label) => (
-        `link:${macro === 'plugin' ? 'https://plugins.jenkins.io/' : 'https://issues.jenkins.io/browse/'}${id}[${label || id}]`
-      ));
+      .replace(/(image::)\.\.\/project\/election-walkthrough-screenshots\//g, '$1/project/election-walkthrough-screenshots/');
     const renderedAssets = new Set();
     const result = renderAsciiDoc(input, route, '', renderedAssets, { outline });
     for (const path of renderedAssets) if (!files.has(path)) assets.add(path);
