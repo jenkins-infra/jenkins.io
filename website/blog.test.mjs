@@ -30,3 +30,20 @@ test('dated redirects occupy archive slots but are not displayed as cards or fee
   assert.equal(second.next, null);
   assert.doesNotMatch(files.get('rss.xml'), /post-13/);
 });
+
+test('blog AsciiDoc converts plugin macros to plugin links by default', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'jenkins-blog-plugin-'));
+  t.after(() => rm(root, { recursive: true }));
+  for (const path of ['blog', 'images/avatars', '_data/authors', '_data/events']) {
+    await mkdir(join(root, path), { recursive: true });
+  }
+  const source = 'blog/2026-12-13-plugin-macro.adoc';
+  await writeFile(join(root, source), [
+    '---', 'layout: post', 'title: Plugin macro example', '---', '',
+    'See plugin:pipeline-graph-view[Pipeline Graph View] and plugin:git[].', '',
+  ].join('\n'));
+
+  const { posts } = await loadBlog(root, '', new Set());
+  assert.match(posts[0].html, /href="https:\/\/plugins\.jenkins\.io\/pipeline-graph-view\/">Pipeline Graph View<\/a>/);
+  assert.match(posts[0].html, /href="https:\/\/plugins\.jenkins\.io\/git\/">git<\/a>/);
+});
