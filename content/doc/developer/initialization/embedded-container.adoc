@@ -4,7 +4,113 @@ summary: Why java -jar jenkins.war works
 references:
 - url: "https://github.com/jenkinsci/winstone/"
   title: "Winstone-Jetty on GitHub"
+- url: /doc/book/installing/war-file/
+  title: Installing Jenkins via the WAR file
+- url: /doc/book/installing/servlet-containers/
+  title: Running Jenkins in Other Servlet Containers
+- url: /doc/book/platform-information/support-policy-servlet-containers/
+  title: Servlet Container Support Policy
 wip: true
 ---
 
 = Embedded Winstone
+
+Jenkins distributes as a self-contained Web application ARchive (`jenkins.war`) that can be executed directly with `java -jar jenkins.war`.
+This works because `jenkins.war` bundles **Winstone**, a lightweight command-line wrapper around Eclipse Jetty maintained by the Jenkins project.
+
+== How `java -jar jenkins.war` bootstraps
+
+When you execute `java -jar jenkins.war`, the JVM invokes `executable.Main` (declared as `Main-Class` in `META-INF/MANIFEST.MF`):
+
+. **JVM and argument preflight:** `executable.Main` verifies that the Java runtime meets Jenkins's supported version policy (unless `--enable-future-java` is supplied) and optionally reads arguments from standard input when `--paramsFromStdIn` is set.
+. **WAR and Winstone extraction:** Unless `--explodedWar` is specified, `executable.Main` sets `--warfile` to the running `jenkins.war` and defaults `--webroot` to `JENKINS_HOME/war` (avoiding OS temporary directories such as `/tmp` that background cleanup jobs might purge). It also extracts the embedded `winstone.jar` launcher into `--extractedFilesFolder` (or the system temp directory).
+. **Winstone/Jetty startup:** `executable.Main` loads `winstone.Launcher` in a dedicated `URLClassLoader` and passes through the remaining CLI options. Winstone configures Jetty connectors, expands the WAR into `--webroot`, initializes the servlet context, and invokes `jenkinsdoc:hudson.WebAppMain#contextInitialized(jakarta.servlet.ServletContextEvent)[WebAppMain#contextInitialized(...)]`.
+
+See link:/doc/developer/initialization/[Initialization and Startup] for what happens inside `WebAppMain` after the servlet context starts.
+
+== Jakarta Servlet and Jetty alignment
+
+Modern Winstone embeds **Jetty 12.x** targeting **Servlet 5.0 (Jakarta EE 9, `jakarta.servlet.*`)**, HTTP/2, and JSR-356 WebSocket support (adopted in Jenkins weekly 2.475 and LTS 2.479.1; see link:/doc/book/platform-information/support-policy-servlet-containers/[Servlet Container Support Policy]).
+
+* **Jakarta imports:** Core servlets, filters, and `WebAppMain` use `jakarta.servlet.*` rather than legacy `javax.servlet.*` packages.
+* **Cookie-only sessions:** When launched through `java -jar jenkins.war`, Jenkins enforces cookie-based session tracking (`COOKIE` only) by default rather than URL rewriting.
+* **Reverse-proxy and WebSocket support:** Jetty handles `X-Forwarded-For`, `X-Forwarded-By`, and `X-Forwarded-Proto` headers out of the box and supports WebSocket agent connections natively.
+
+== Key CLI options and JVM system properties
+
+Command-line arguments passed **after** `-jar jenkins.war` go to `executable.Main` and Winstone, whereas `-D` system properties and JVM flags go **before** `-jar`:
+
+[source,bash]
+----
+java -DJENKINS_HOME=/var/lib/jenkins -Xmx2g \
+  -jar jenkins.war \
+  --httpPort=8080 \
+  --prefix=/jenkins
+----
+
+.Common wrapper and Winstone startup options
+[cols="32%,68%",options="header",]
+|===
+|Option |Purpose
+
+|`--httpPort=<port>`
+|Sets the HTTP listening port (default `8080`; pass `-1` to disable HTTP when using HTTPS only).
+
+|`--httpListenAddress=<host>`
+|Binds the HTTP listener to a specific interface (default all interfaces; use `127.0.0.1` for localhost only).
+
+|`--httpsPort=<port>` / `--http2Port=<port>`
+|Enables HTTPS or HTTP/2 listeners alongside `--httpsKeyStore` and `--httpsKeyStorePassword`.
+
+|`--prefix=<path>`
+|Mounts Jenkins under a context path prefix (for example, `--prefix=/jenkins`).
+
+|`--webroot=<dir>`
+|Directory where `jenkins.war` is unpacked (defaults to `JENKINS_HOME/war`).
+
+|`--explodedWar=<dir>`
+|Serves an already expanded WAR directory in place without extracting `--webroot`.
+
+|`--pluginroot=<dir>`
+|Directory where plugin `.jpi`/`.hpi` archives are expanded (sets `hudson.PluginManager.workDir`; defaults to `JENKINS_HOME/plugins`).
+
+|`--paramsFromStdIn`
+|Reads startup arguments from `stdin` so sensitive values such as keystore passwords do not appear in process listings.
+
+|`--enable-future-java`
+|Bypasses the JVM version gate to test newer Java releases before official support.
+
+|`--argumentsRealm.passwd.<user>=<pass>` / `--argumentsRealm.roles.<user>=admin`
+|Configures a quick in-memory user and role when testing with Winstone's arguments realm.
+
+|`--logfile=<path>` / `--debug=<1-9>`
+|Redirects Winstone container logs to a file or adjusts container verbosity (`5` is INFO by default).
+
+|`--version`
+|Prints the Jenkins WAR version and exits immediately without unpacking the webroot.
+|===
+
+CAUTION: Modern Jenkins releases (such as `2.580.3` and later) do not silently ignore unrecognized Winstone/Jetty startup flags (`--option=value`); instead, the container immediately aborts startup and throws `IllegalArgumentException: Unrecognized option`. Double-check flag spelling or run `java -jar jenkins.war --help` to verify exact supported options. Pass Jenkins core and plugin `-D` system properties *before* `-jar jenkins.war`, not as `--` container arguments; see link:/doc/book/managing/system-properties/[Jenkins System Properties].
+
+== Developer workflows: `mvn hpi:run` vs. `java -jar jenkins.war`
+
+Plugin developers routinely switch between Maven's HPI runner during active coding and the standalone WAR for integration checks:
+
+* **Fast plugin iteration (`mvn hpi:run`):** Uses the link:https://jenkinsci.github.io/maven-hpi-plugin/[Maven HPI Plugin] to run a development Jenkins controller from source on `work/` with HTTP on port `8080` under `/jenkins/` (override with `mvn hpi:run -Dport=5000`); see link:/doc/developer/tutorial/run/[Build and Run the Plugin].
+* **Pre-release testing (`java -jar jenkins.war`):** `mvn hpi:run` merges classpath dependencies differently from an installed `.hpi` plugin in a packaged WAR. Always test packaged `.hpi` artifacts in a real `java -jar jenkins.war` controller to catch classloading, shading, and initialization order issues (see link:/doc/developer/plugin-development/plugin-release-tips/[Plugin Release Tips]).
+* **Local or tunneled JPDA debugging:** Attach an IDE debugger during startup by binding JDWP strictly to loopback (`127.0.0.1`) and passing `-agentlib:jdwp` before `-jar`, or use `mvnDebug hpi:run` when running through Maven (forward port `5005` over an SSH tunnel when debugging a remote controller rather than exposing an unauthenticated JDWP listener on external network interfaces):
+
+[source,bash]
+----
+java -DJENKINS_HOME=/tmp/jenkins-dev \
+  -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005 \
+  -jar jenkins.war --httpPort=8080 --logfile=/tmp/jenkins-winstone.log
+----
+
+* **Logging customization:** Combine `--debug` and `--logfile` for container logs with `-Djava.util.logging.config.file=/path/to/logging.properties` when diagnosing early `WebAppMain` or `InitMilestone` failures.
+
+== Embedded container vs. external servlet containers
+
+Running `jenkins.war` with the embedded Winstone/Jetty container is the primary, fully tested deployment mode (Level 1 support) and is recommended for both production installs and developer environments.
+External Jakarta EE 9+ containers such as Tomcat 10.1+ or WildFly receive limited compatibility support only, require extra configuration (for example, allowing encoded slashes with `encodedSolidusHandling="passthrough"` and configuring reverse-proxy valves in Tomcat), and do not support WebSocket agents.
+See link:/doc/book/installing/war-file/[WAR file installation] and link:/doc/book/installing/servlet-containers/[Other Servlet Containers] for details.
