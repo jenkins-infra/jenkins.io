@@ -1,5 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { parse } from 'parse5';
 import { fileURLToPath } from 'node:url';
 import { createLtsAliasResolver } from './lts-aliases.mjs';
@@ -10,7 +10,7 @@ if (!root) throw new Error('Usage: node scripts/check-site-links.mjs SITE_DIR');
 const origin = 'https://www.jenkins.io';
 const lts = createLtsAliasResolver(JSON.parse(await readFile(join(root, 'doc/lts/routes.json'), 'utf8')));
 const files = new Set((await readdir(root, { recursive: true, withFileTypes: true }))
-  .filter((entry) => entry.isFile()).map(({ parentPath, name }) => `/${relative(root, join(parentPath, name))}`));
+  .filter((entry) => entry.isFile()).map(({ parentPath, name }) => `/${relative(root, join(parentPath, name)).replaceAll(sep, '/')}`));
 // These URLs are served by origin rewrites rather than static files.
 const nginx = await readFile(fileURLToPath(new URL('../docker/default.conf', import.meta.url)), 'utf8');
 const originRoutes = [...nginx.matchAll(/^\s*rewrite\s+(\^\S+)\s/gm)].map(([, pattern]) => new RegExp(pattern));

@@ -1,5 +1,5 @@
 import { readFile, readdir } from 'node:fs/promises';
-import { basename, join, relative } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import { defaultTreeAdapter as tree, html } from 'parse5';
 import { renderAsciiDoc, splitFrontmatter } from './content.mjs';
 
@@ -94,7 +94,7 @@ export async function loadReferences(contentDir, legacyOrigin, assets) {
     const files = await readdir(directory, { recursive: true, withFileTypes: true });
     return files.filter((entry) => entry.isFile() && /\.(?:ad|adoc)$/.test(entry.name))
       .map(({ parentPath, name }) => {
-        const file = relative(directory, join(parentPath, name));
+        const file = relative(directory, join(parentPath, name)).replaceAll(sep, '/');
         const stem = file.replace(/\.(?:ad|adoc)$/, '');
         return { source: `${base}/${file}`, file, stem, route: stem === 'index' ? root : `${root}${stem}/`, pipeline };
       })

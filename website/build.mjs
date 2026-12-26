@@ -256,7 +256,7 @@ async function buildWebsite(render) {
     if (!(await statIfPresent(directory))) return;
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
-      const key = relative(output, path);
+      const key = relative(output, path).replaceAll(sep, '/');
       if (entry.isDirectory()) await checkOwnership(path);
       else if (!files.has(key)) {
         if (!priorFiles.has(key)) throw new Error(`Unexpected file in preview: ${path}. Use an empty output directory.`);
