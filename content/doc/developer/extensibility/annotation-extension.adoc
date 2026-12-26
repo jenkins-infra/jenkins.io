@@ -1,0 +1,77 @@
+---
+title: Extension annotation (@Extension)
+layout: developer
+summary: How to register a plugin extension with Jenkins using @Extension.
+---
+
+jenkinsdoc:hudson.Extension[`@Extension`] is a Java annotation from Jenkins core that lets Jenkins discover and register your plugin's extensions automatically.
+
+Jenkins core and plugins define link:/doc/developer/extensions/[extension points] using Java interfaces and abstract classes.
+An *extension* is an implementation of an extension point that adds a specific behavior to Jenkins or the plugins.
+For example, an extension can write a message to the build log whenever a build finishes.
+
+When you write a class that implements an extension point, mark it with jenkinsdoc:hudson.Extension[`@Extension`].
+
+== Registering an extension
+
+The jenkinsdoc:hudson.model.listeners.RunListener[`RunListener`] extension point lets plugins respond to build events, such as a build starting or finishing.
+`BuildResultListener` is the extension that writes the build result to the log.
+
+To register the listener, import `hudson.Extension` and place `@Extension` above the class declaration.
+
+[source,java]
+----
+package org.jenkinsci.plugins.sample;
+
+import hudson.Extension;
+import hudson.model.Run;
+import hudson.model.TaskListener;
+import hudson.model.listeners.RunListener;
+
+@Extension
+public final class BuildResultListener extends RunListener<Run<?, ?>> {
+    @Override
+    public void onCompleted(Run<?, ?> run, TaskListener listener) {
+        listener.getLogger().println("Build result: " + run.getResult());
+    }
+}
+----
+
+Jenkins discovers the annotated class, creates an instance of `BuildResultListener`, and registers it as a build listener.
+When a build finishes, Jenkins calls `onCompleted`.
+The `Run` object represents the build, and `TaskListener` provides access to its log.
+For a successful build, `run.getResult()` returns `SUCCESS`, so the listener writes `Build result: SUCCESS` to the log.
+
+The type argument `Run<?, ?>` lets the listener handle all build types.
+To handle only freestyle builds, replace both occurrences of `Run<?, ?>` with jenkinsdoc:hudson.model.FreeStyleBuild[`FreeStyleBuild`] and import `hudson.model.FreeStyleBuild`.
+
+== Where to place `@Extension`
+
+In most cases, annotate the class and let Jenkins create the instance.
+
+[cols="2,3",options="header"]
+|===
+|Place `@Extension` on
+|What Jenkins does
+
+|A `public` class (or `public static` nested class)
+|Creates and registers an instance of the class.
+
+|A `public static final` field
+|Registers the existing instance stored in the field.
+
+|A `public static` method with no parameters
+|Calls the method and registers the returned instance if it is non-null.
+|===
+
+NOTE: If your plugin already stores the extension instance in a `public static final` field, annotate only the field.
+Annotating both the class and the field would cause Jenkins to create a second instance.
+
+=== Registering a build step
+
+For a configurable build step, place `@Extension` on its descriptor class.
+Jenkins uses the descriptor to create each configured instance of the build step.
+
+For example, a job can have two *Execute shell* steps that run different commands.
+Each step has its own `Shell` instance, but both share one descriptor.
+In Jenkins core, `@Extension` appears on link:https://javadoc.jenkins.io/hudson/tasks/Shell.DescriptorImpl.html[`Shell.DescriptorImpl`].
