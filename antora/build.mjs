@@ -302,7 +302,7 @@ async function main() {
       runtime: { log: { level: 'warn', failure_level: 'error' } },
       asciidoc: {
         extensions: process.env.SHOW_ASCIIDOCTOR_WARNINGS === '1' ? [] : [join(repo, 'scripts/asciidoctor-warnings.mjs')],
-        attributes: { idprefix: '', idseparator: '-', sectanchors: '', linkattrs: '', icons: 'font@' },
+        attributes: { idprefix: '', idseparator: '-', sectanchors: 'after', linkattrs: '', icons: 'font@' },
       },
     }))
     const init = (...args) => execFileSync('git', ['-C', stages, ...args], { stdio: 'pipe' })
