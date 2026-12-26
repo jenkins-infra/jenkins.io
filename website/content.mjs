@@ -18,6 +18,7 @@ const sources = [
 const routeFor = (source) => `/${source.replace(/(?:\/index)?\.adoc$/, '')}/`;
 const routes = new Set(sources.map(routeFor));
 const asciidoc = asciidoctor();
+export const text = (node) => node.value ?? node.childNodes?.map(text).join('') ?? '';
 
 export function splitFrontmatter(text, source) {
   const match = text.replace(/\r\n/g, '\n').match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)([\s\S]*)$/);
@@ -85,7 +86,7 @@ export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes =
     if (node.tagName === 'a' && attr('href')) {
       attr('href').value = linkTo(attr('href').value, route, legacyOrigin, localRoutes);
       if (attr('class')?.value.split(/\s+/).includes('anchor')) {
-        node.attrs.push({ name: 'aria-label', value: 'Permalink to this section' });
+        node.attrs.push({ name: 'aria-label', value: `Permalink to ${text(node.parentNode)}` });
       }
     }
     if (node.tagName === 'img') {
