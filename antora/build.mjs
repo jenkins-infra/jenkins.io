@@ -36,7 +36,8 @@ function antoraKey(manifest, legacyKeys, indexable) {
     'scripts/code-copy.mjs', 'scripts/code-copy.css', 'website/legacy-redirect-client.mjs',
     ...asciidocIconAssets.map((path) => join('content', path)),
   ].map((path) => join(repo, path))
-  inputs.push(...filesUnder(join(here, 'ui')), ...filesUnder(join(repo, 'content/stylesheets')))
+  inputs.push(...filesUnder(join(here, 'ui')), ...['content/stylesheets', 'content/doc/book', 'content/doc/tutorials', 'content/images']
+    .flatMap((path) => filesUnder(join(repo, path))))
   for (const input of inputs) {
     hash.update(input.slice(repo.length))
     hash.update('\0')
@@ -276,6 +277,15 @@ async function main() {
     }
 
     const newest = lines[0]
+    const { routes: weeklyRoutes, aliases: weeklyAliases } = stageLine({
+      pin: { line: 'weekly', stable: newest.patches.at(-1), commit: 'the checkout' },
+      snapshot: repo, stage: join(stages, 'weekly'), patches: [], base,
+      image: (source) => existsSync(join(repo, source)) ? readFileSync(join(repo, source)) : null,
+    })
+    const weekly = { line: 'weekly', label: 'Weekly', home: `${base}weekly/`, patches: [], routes: weeklyRoutes }
+    const weeklyTargets = new Map(weeklyAliases.map(({ from, to }) =>
+      [from.slice(weekly.home.length), newest.routes[to.slice(weekly.home.length)] ?? to]))
+    redirects.push(...weeklyAliases)
     const currentPages = new Set(Object.values(newest.routes))
     const latestAliases = new Map(redirects.filter(({ from, to }) =>
       from.startsWith(newest.home) && currentPages.has(to.split(/[?#]/, 1)[0]))
@@ -287,7 +297,8 @@ async function main() {
       ...[...latestAliases.keys()].filter((key) => versionedDoc.test(key)),
     ])
     for (const key of [...legacyKeys].sort()) {
-      redirects.push({ from: `/doc/${key}`, to: newest.routes[key] ?? latestAliases.get(key) ?? newest.home })
+      redirects.push({ from: `/doc/${key}`, to: newest.routes[key] ?? latestAliases.get(key) ??
+        weekly.routes[key] ?? weeklyTargets.get(key) ?? newest.home })
     }
 
     // Antora publishes lts/<version>/ into a doc/ subdirectory; generated relative UI URLs still work.
@@ -295,7 +306,7 @@ async function main() {
     write(playbook, stringify({
       antora: { extensions: [join(here, 'publish-ui.cjs')] },
       site: { title: 'Jenkins LTS Documentation', keys: { noindex: !values.indexable } },
-      content: { sources: [{ url: stages, branches: 'HEAD', start_paths: manifest.lines.map(({ line }) => line), edit_url: false }] },
+      content: { sources: [{ url: stages, branches: 'HEAD', start_paths: [...lines, weekly].map(({ line }) => line), edit_url: false }] },
       ui: { bundle: { url: ui }, output_dir: 'lts/_' },
       urls: { html_extension_style: 'indexify' },
       output: { dir: doc },
@@ -313,7 +324,7 @@ async function main() {
     await generateSite(['--playbook', playbook], process.env)
     timing('stage and render LTS')
 
-    for (const { routes } of lines) {
+    for (const { routes } of [...lines, weekly]) {
       for (const url of Object.values(routes)) {
         if (!existsSync(join(site, url, 'index.html'))) throw new Error(`Antora did not emit ${url}`)
       }
@@ -323,7 +334,7 @@ async function main() {
       if (existsSync(file)) throw new Error(`Redirect would overwrite ${from}`)
       write(file, redirectPage(to))
     }
-    write(join(site, base, 'routes.json'), `${JSON.stringify({ schema: 1, base, latest, retiredLines, lines }, null, 2)}\n`)
+    write(join(site, base, 'routes.json'), `${JSON.stringify({ schema: 1, base, latest, retiredLines, weekly, lines }, null, 2)}\n`)
     write(join(site, base, 'redirects.json'), `${JSON.stringify({ schema: 1, redirects }, null, 2)}\n`)
     write(join(site, marker), 'Jenkins Antora LTS\n')
     checkDestination(output, buildRoot)
@@ -343,7 +354,7 @@ async function main() {
       renameSync(nextCache, cache)
     }
     timing('publish LTS output')
-    console.log(`Built ${lines.length} LTS lines in ${output} (${lines.reduce((n, line) => n + Object.keys(line.routes).length, 0)} pages).`)
+    console.log(`Built ${lines.length} LTS lines and weekly in ${output} (${[...lines, weekly].reduce((n, line) => n + Object.keys(line.routes).length, 0)} pages).`)
   } finally {
     rmSync(work, { recursive: true, force: true, maxRetries: 3 })
   }

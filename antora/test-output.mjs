@@ -18,8 +18,10 @@ const html = (route) => read(route, 'index.html')
 const resolveLink = (href, from) => new URL(href, `https://www.jenkins.io${from}`).pathname
 const pagination = (page) => [...page.matchAll(/<nav class="page-pagination" aria-label="Page navigation \((top|bottom)\)">([\s\S]*?)<\/nav>/g)]
 const pages = new Set()
-for (const { label, line, home, patches, routes: listing } of routes.lines) {
-  assert.equal(label, `${line}.x`)
+const { weekly } = routes
+assert.equal(weekly.home, '/doc/lts/weekly/')
+for (const { label, line, home, patches, routes: listing } of [...routes.lines, weekly]) {
+  assert.equal(label, line === 'weekly' ? 'Weekly' : `${line}.x`)
   assert.equal(listing[''], home)
   for (const page of Object.values(listing)) {
     assert.ok(!pages.has(page) && page.startsWith(home), page)
@@ -41,8 +43,8 @@ for (const { label, line, home, patches, routes: listing } of routes.lines) {
       }
     }
   }
-  const upgrade = html(listing['upgrade-guide/'])
-  for (const patch of patches) assert.ok(upgrade.includes(`id="upgrading-to-jenkins-lts-${patch.replaceAll('.', '-')}"`))
+  assert.equal('upgrade-guide/' in listing, line !== 'weekly')
+  for (const patch of patches) assert.ok(html(listing['upgrade-guide/']).includes(`id="upgrading-to-jenkins-lts-${patch.replaceAll('.', '-')}"`))
   const properties = html(listing['book/managing/system-properties/'])
   for (const variable of ['ITEM_ROOTDIR', 'JENKINS_HOME', 'ITEM_FULL_NAME', 'ITEM_FULLNAME']) {
     assert.ok(properties.includes(`\${${variable}}`), `Missing literal ${variable} in ${line}`)
@@ -73,7 +75,7 @@ const selector = dockerHtml.match(/<aside class="sidebar">\s*<nav[^>]*>\s*<a cla
 assert.ok(selector, 'Expected version selector below the LTS documentation link in the sidebar')
 assert.ok(selector.includes(`<summary>LTS ${latest.label}</summary>`))
 assert.ok(selector.includes(`<span aria-current="page">${latest.label}</span>`))
-assert.equal([...selector.matchAll(/<li(?:\s|>)/g)].length, routes.lines.length + 1)
+assert.equal([...selector.matchAll(/<li(?:\s|>)/g)].length, routes.lines.length + 2)
 assert.match(selector, /<li class="versions-more"><a href="\/doc\/upgrade-guide\/"[^>]*>More\.\.\.<\/a><\/li>\s*<\/ul>\s*$/)
 assert.ok(selector.includes(`${previous.routes[docker].slice('/doc'.length)}"`), 'No same-page version link')
 assert.match(dockerHtml, /aria-current="page">Docker<\/a>/)
@@ -90,6 +92,14 @@ const blueOcean = html(latest.routes['tutorials/create-a-pipeline-in-blue-ocean/
 assert.match(blueOcean, /<h2 id="run-jenkins-in-docker">/)
 assert.match(blueOcean, /<h3 id="on-macos-and-linux">/)
 
+const weeklyDocker = html(weekly.routes[docker])
+assert.ok(selector.includes(`${weekly.routes[docker].slice('/doc'.length)}">Weekly</a>`), 'No same-page weekly link')
+assert.match(weeklyDocker, /<summary>Weekly<\/summary>/)
+assert.match(weeklyDocker, /<p class="version-label">Jenkins Weekly<\/p>/)
+assert.match(weeklyDocker, /<title>[^<]* \| Jenkins Weekly Documentation<\/title>/)
+assert.ok(weeklyDocker.includes(`jenkins/jenkins:${latest.patches.at(-1)}`), 'Weekly needs a real Docker image tag')
+for (const route of Object.values(weekly.routes)) assert.doesNotMatch(html(route), /Unresolved include directive|include::doc\//, route)
+
 const changedKey = Object.keys(latest.routes).find((key) => !routes.lines.at(-1).routes[key])
 if (changedKey) assert.match(html(latest.routes[changedKey]), /<small>Overview<\/small>/)
 const aliasSources = new Set()
@@ -105,6 +115,12 @@ assert.equal(redirectMap.get(`/doc/${docker}`), latest.routes[docker])
 assert.equal(redirectMap.get('/doc/book/'), latest.routes['book/'])
 assert.equal(redirectMap.get('/doc/tutorials/'), latest.routes['tutorials/'])
 assert.equal(redirectMap.get('/doc/book/getting-started/installing/'), latest.routes['book/installing/'])
+assert.equal(redirectMap.get('/doc/book/operating/agents/'), latest.routes['book/managing/nodes/'])
+for (const [key, route] of Object.entries(weekly.routes)) {
+  if (/^(book|tutorials)\//.test(key) && !latest.routes[key] && !redirectMap.has(latest.home + key)) {
+    assert.equal(redirectMap.get(`/doc/${key}`), route, 'Pages missing from the latest LTS should open in weekly')
+  }
+}
 assert.ok(!redirectMap.has('/doc/tutorials/this-page-never-existed/'))
 assert.match(html(`/doc/${docker}`), /src="\/doc\/lts\/_\/js\/legacy-redirect-client\.mjs"/)
 for (const file of ['css/site.css', 'css/theme.css', 'css/code-copy.css', 'js/site.js', 'js/site-shell.mjs', 'js/code-copy.mjs', 'js/legacy-redirect-client.mjs', 'img/jenkins.svg']) {
