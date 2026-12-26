@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import asciidoctor from '@asciidoctor/core';
@@ -18,6 +19,7 @@ const sources = [
 const routeFor = (source) => `/${source.replace(/(?:\/index)?\.adoc$/, '')}/`;
 const routes = new Set(sources.map(routeFor));
 const asciidoc = asciidoctor();
+const siteConfig = parse(readFileSync(new URL('../content/_config/site.yml', import.meta.url), 'utf8'));
 
 export function splitFrontmatter(text, source) {
   const match = text.replace(/\r\n/g, '\n').match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)([\s\S]*)$/);
@@ -65,6 +67,7 @@ export function renderAsciiDoc(body, route, legacyOrigin, assets, { attributes =
       'linkattrs': '',
       'icons': 'font@',
       'notitle': '',
+      'jenkins-docker-stable': siteConfig.asciidoctor[':attributes']['jenkins-docker-stable'],
       ...attributes,
     },
   };
