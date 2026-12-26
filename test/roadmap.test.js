@@ -58,8 +58,17 @@ function createRoadmapHarness(initialUrl, options = {}) {
   const replaceStateCalls = [];
   const windowListeners = new Map();
   const documentListeners = new Map();
+  const filterListeners = new Map();
   const tooltipElements = options.tooltipElements || [];
   const initializedTooltips = [];
+  const hiddenTooltips = [];
+  const anchorTargets = [];
+  const filters = {
+    hidden: true,
+    addEventListener(event, handler) {
+      filterListeners.set(event, handler);
+    },
+  };
 
   const selectors = (options.labels || CANONICAL_LABELS).map((label) => ({
     id: `initiative-label-${label}`,
@@ -91,6 +100,7 @@ function createRoadmapHarness(initialUrl, options = {}) {
     const header = { name: category.name, style: { display: "" } };
     const initiatives = category.initiatives.map((item) => ({
       name: item.name,
+      firstElementChild: { name: item.name },
       style: { display: "" },
       classList: createClassList([
         "status",
@@ -111,6 +121,7 @@ function createRoadmapHarness(initialUrl, options = {}) {
     readyState,
     getElementsByClassName(className) {
       if (className === "initiative-selector") return selectors;
+      if (className === "roadmap-filters") return [filters];
       if (className === "status-category") return categories.map((c) => c.header);
       if (className === "category-initiatives") return categories.map((c) => c.row);
       return [];
@@ -175,6 +186,12 @@ function createRoadmapHarness(initialUrl, options = {}) {
       windowListeners.get(event).push(handler);
     },
   };
+  window.bootstrap.Tooltip.getInstance = (el) => ({
+    hide() {
+      hiddenTooltips.push(el.name);
+    },
+  });
+  window.anchors = { add: (target) => anchorTargets.push(target) };
   window.window = window;
 
   vm.createContext(window);
@@ -186,6 +203,9 @@ function createRoadmapHarness(initialUrl, options = {}) {
     categories,
     replaceStateCalls,
     initializedTooltips,
+    hiddenTooltips,
+    anchorTargets,
+    filters,
     windowListeners,
     documentListeners,
     getUrl() {
@@ -220,6 +240,9 @@ function createRoadmapHarness(initialUrl, options = {}) {
         handler();
       }
     },
+    dispatchFilterChange() {
+      filterListeners.get("change")({ type: "change" });
+    },
     navigateAndPopState(nextUrl) {
       currentUrl = new URL(nextUrl, currentUrl.href);
       this.dispatchWindowEvent("popstate");
@@ -238,6 +261,27 @@ test("single valid filter: ?filter=infrastructure", () => {
   assert.deepEqual(h.getCheckedLabels(), ["infrastructure"]);
   assert.deepEqual(h.getVisibleInitiatives(), ["Infra Item", "Both Item"]);
   assert.deepEqual(h.getVisibleCategories(), ["Platform", "Security & Governance"]);
+  assert.equal(h.replaceStateCalls.length, 0);
+});
+
+test("React roadmap reveals filters, applies change events, hides rows and tooltips", () => {
+  const h = createRoadmapHarness("https://www.jenkins.io/project/roadmap/");
+  assert.equal(h.filters.hidden, false);
+  assert.deepEqual(h.anchorTargets, ["#jenkins-roadmap, #references"]);
+  h.setCheckedLabels(["security"]);
+  h.dispatchFilterChange();
+  assert.equal(h.getUrl(), "/project/roadmap/?filter=security");
+  assert.equal(h.categories[0].row.hidden, true);
+  assert.equal(h.categories[0].header.hidden, true);
+  assert.equal(h.categories[1].row.hidden, false);
+  assert.ok(h.hiddenTooltips.includes("Infra Item"));
+});
+
+test("pageshow reapplies restored checkbox state when no URL filter is present", () => {
+  const h = createRoadmapHarness("https://www.jenkins.io/project/roadmap/");
+  h.setCheckedLabels(["documentation"]);
+  h.dispatchWindowEvent("pageshow");
+  assert.deepEqual(h.getVisibleInitiatives(), ["Docs Item"]);
   assert.equal(h.replaceStateCalls.length, 0);
 });
 
