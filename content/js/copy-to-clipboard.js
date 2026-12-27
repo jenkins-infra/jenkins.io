@@ -12,6 +12,8 @@ $(function () {
   var supportsCopy = window.navigator.clipboard;
 
   var liveRegion;
+  var liveRegionAnnounceTimer;
+  var liveRegionClearTimer;
 
   function getLiveRegion() {
     if (!liveRegion) {
@@ -22,6 +24,10 @@ $(function () {
       document.body.appendChild(liveRegion);
     }
     return liveRegion;
+  }
+
+  if (supportsCopy) {
+    getLiveRegion();
   }
 
   [].slice
@@ -110,8 +116,15 @@ $(function () {
     window.navigator.clipboard.writeText(text).then(
       function () {
         var status = getLiveRegion();
+        window.clearTimeout(liveRegionAnnounceTimer);
+        window.clearTimeout(liveRegionClearTimer);
         status.textContent = "";
-        status.textContent = "Copied to clipboard";
+        liveRegionAnnounceTimer = window.setTimeout(function () {
+          status.textContent = "Copied to clipboard";
+          liveRegionClearTimer = window.setTimeout(function () {
+            status.textContent = "";
+          }, 1000);
+        }, 100);
         this.classList.add("clicked");
         this.offsetHeight; // eslint-disable-line no-unused-expressions
         this.classList.remove("clicked");
