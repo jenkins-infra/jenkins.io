@@ -1,3 +1,4 @@
+import antoraLogger from '@antora/logger'
 import generateSite from '@antora/site-generator'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -45,8 +46,11 @@ function antoraKey(manifest, legacyKeys, indexable) {
   return hash.digest('hex')
 }
 
+// Git for Windows may convert archived text to CRLF, which breaks include handling in stage.mjs.
+const lfOutput = ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf']
+
 function git(...args) {
-  return execFileSync('git', args, { cwd: repo, maxBuffer: 64 * 1024 * 1024 })
+  return execFileSync('git', [...lfOutput, ...args], { cwd: repo, maxBuffer: 64 * 1024 * 1024 })
 }
 
 function readGit(commit, path) {
@@ -84,7 +88,7 @@ function exportSnapshots(directory, manifestText, manifest, releaseData) {
   const output = resolve(directory)
   if (readdirSync(output).length) throw new Error(`Snapshot export directory must be empty: ${output}`)
   const archive = (file, commit, ...paths) =>
-    execFileSync('git', ['archive', `--output=${join(output, file)}`, commit, ...paths], { cwd: repo })
+    execFileSync('git', [...lfOutput, 'archive', `--output=${join(output, file)}`, commit, ...paths], { cwd: repo })
   write(join(output, 'releases.yml'), releaseData)
   archive('notes.tar.gz', manifest.releaseSource, notesPath)
   archive('release-images.tar.gz', manifest.releaseSource, 'content/images')
@@ -311,6 +315,8 @@ async function main() {
     init('-c', 'user.name=Jenkins Antora', '-c', 'user.email=antora@jenkins.io', '-c', 'commit.gpgsign=false',
       'commit', '--quiet', '--no-verify', '-m', 'Stage pinned LTS documentation')
     await generateSite(['--playbook', playbook], process.env)
+    // Only the Antora CLI acts on failure_level, so check it here.
+    if (await antoraLogger.finalizeLogger()) throw new Error('Antora logged errors, see the messages above')
     timing('stage and render LTS')
 
     for (const { routes } of lines) {
