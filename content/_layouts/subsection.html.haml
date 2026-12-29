@@ -8,80 +8,69 @@ notitle: true
   }
 
 :ruby
-  section_key = File.basename(page.source_path, File.extname(page.source_path))
-  chapter_key = File.basename(File.dirname(page.source_path))
+  chapter = nil
+  chapter_index = nil
+  section = nil
+  section_index = nil
+  subsection = nil
+  subsection_index = nil
 
-  chapter_index = site.handbook.chapters.index { |c| c.key == chapter_key }
-
-  unless chapter_index == nil
-    chapter = site.handbook.chapters[chapter_index]
-    section_index = chapter.sections.find_index { |s| s.key == section_key }
-    section_total = chapter.sections.size
-    next_is_chapter = false
-
-    unless section_index == nil
-      # We need to do all this silly arithmetic in order to determine what the
-      # indices for the previous and/or next sections in this chapter would be
-      prev_section = nil
-      if section_index > 0
-        prev_section = chapter.sections[section_index - 1]
+  site.handbook.chapters.each_with_index do |c, ci|
+    c.sections.each_with_index do |s, si|
+      if s.page && s.page.source_path == page.source_path
+        chapter = c
+        chapter_index = ci
+        section = s
+        section_index = si
+        break
       end
 
-      next_section = nil
-      if section_index < (section_total - 1)
-        next_section = chapter.sections[section_index + 1]
+      sub_idx = s.subsections.index { |ss| ss.page && ss.page.source_path == page.source_path }
+      if sub_idx
+        chapter = c
+        chapter_index = ci
+        section = s
+        section_index = si
+        subsection = s.subsections[sub_idx]
+        subsection_index = sub_idx
+        break
       end
+    end
+    break if chapter
+  end
 
-      # If we're at the end of the chapter, and there's another chapter after us,
-      # let's make the next section the next chapter's index page
-      if next_section.nil? && (chapter_index < site.handbook.chapters.size)
-        next_is_chapter = true
-        next_section = site.handbook.chapters[chapter_index + 1]
-      end
+  if chapter.nil?
+    parent_key = File.basename(File.dirname(page.source_path))
+    chapter_index = site.handbook.chapters.index { |c| c.key == parent_key }
+    chapter = site.handbook.chapters[chapter_index] unless chapter_index.nil?
+  end
+
+  prev_item = nil
+  next_item = nil
+  up_item = chapter
+
+  if subsection
+    up_item = section
+    prev_item = subsection_index > 0 ? section.subsections[subsection_index - 1] : section
+    if subsection_index < (section.subsections.size - 1)
+      next_item = section.subsections[subsection_index + 1]
+    elsif section_index < (chapter.sections.size - 1)
+      next_item = chapter.sections[section_index + 1]
+    elsif chapter_index + 1 < site.handbook.chapters.size
+      next_item = site.handbook.chapters[chapter_index + 1]
+    end
+  elsif section
+    prev_item = chapter.sections[section_index - 1] if section_index > 0
+    if section.subsections.any?
+      next_item = section.subsections.first
+    elsif section_index < (chapter.sections.size - 1)
+      next_item = chapter.sections[section_index + 1]
+    elsif chapter_index + 1 < site.handbook.chapters.size
+      next_item = site.handbook.chapters[chapter_index + 1]
     end
   end
 
-.container
-  .row
-    .col-md-4
-      .row
-        - unless prev_section.nil?
-          - unless File.extname(prev_section.key).empty?
-            %a.prev.doc-page-link{:href => File.join('..', prev_section.key)}
-              ⇐ #{prev_section.title}
-          - if File.extname(prev_section.key).empty?
-            %a.prev.doc-page-link{:href => File.join('..', prev_section.key, 'index.html')}
-              ⇐ #{prev_section.title}
-
-    .col-md-4
-      - unless chapter.nil?
-        .row
-          %a.up.doc-page-link{:href => '../'}
-            ⇑ #{chapter.title}
-        .row
-          %a.index.doc-page-link{:href => '../../'}
-            Index
-    .col-md-4
-      .row
-        - unless next_section.nil?
-          - if next_is_chapter
-            - unless File.extname(next_section.key).empty?
-              %a.next.doc-page-link{:href => File.join('../../', next_section.key)}
-                #{next_section.title} ⇒
-            - if File.extname(next_section.key).empty?
-              %a.next.doc-page-link{:href => File.join('../../', next_section.key, 'index.html')}
-                #{next_section.title} ⇒
-          - else
-            - unless File.extname(next_section.key).empty?
-              %a.next.doc-page-link{:href => File.join('..', next_section.key)}
-                #{next_section.title} ⇒
-            - if File.extname(next_section.key).empty?
-              %a.next.doc-page-link{:href => File.join('..', next_section.key, 'index.html')}
-                #{next_section.title} ⇒
-  - if chapter.nil?
-    .row{:style => 'padding-left: 5rem'}
-      %a.index{:href => expand_link('doc/book/')}
-        Index
+= partial('subsection-nav.html.haml', :prev_item => prev_item, :next_item => next_item, :up_item => up_item)
 
 .container
   .row.body
@@ -110,34 +99,7 @@ notitle: true
 
 %hr/
 
-.container
-  .row
-    .col-md-4
-      .row
-        - unless prev_section.nil?
-          %a.prev.doc-page-link{:href => File.join('..', prev_section.key)}
-            ⇐ #{prev_section.title}
-    .col-md-4
-      - unless chapter.nil?
-        .row
-          %a.up.doc-page-link{:href => '../'}
-            ⇑ #{chapter.title}
-        .row
-          %a.index.doc-page-link{:href => '../../'}
-            Index
-    .col-md-4
-      .row
-        - unless next_section.nil?
-          - if next_is_chapter
-            %a.next.doc-page-link{:href => File.join('../../', next_section.key)}
-              #{next_section.title} ⇒
-          - else
-            %a.next.doc-page-link{:href => File.join('..', next_section.key)}
-              #{next_section.title} ⇒
-  - if chapter.nil?
-    .row{:style => 'padding-left: 5rem'}
-      %a.index{:href => expand_link('doc/book/')}
-        Index
+= partial('subsection-nav.html.haml', :prev_item => prev_item, :next_item => next_item, :up_item => up_item)
 
 %hr/
 
