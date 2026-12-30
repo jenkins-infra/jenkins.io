@@ -204,6 +204,11 @@ for (const [role, expectedMembers] of [
   }
 }
 assert.match(await read('solutions/index.html'), /href="\/solutions\/docker\/"/);
+const dockerSolution = await read('solutions/docker/index.html');
+assert.equal(dockerSolution.match(/<h1/g).length, 1);
+assert.match(dockerSolution, /class="jumbotron jumbotron-fluid featured" style="[^"]*url\(\/images\/full-whale-low\.jpg\)/);
+assert.match(dockerSolution, /class="card media" href="https:\/\/youtu\.be\/C00AmRN9BbU"/);
+assert.match(await read('solutions/embedded/index.html'), /<div class="url">www\.slideshare\.net<\/div>/);
 assert.match(await read('s/docker/index.html'), /url=\/solutions\/docker\//);
 assert.match(await read('s/index.html/index.html'), /url=\/solutions\//);
 assert.match(await read('doc/feedback-form/index.html'), /name="entry\.640207764"/);

@@ -115,29 +115,57 @@ function Body({ html }) {
   return <div className="doc-body" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-function SolutionLinks({ title, links, hrefFor }) {
-  return links?.length > 0 && <section><h2>{title}</h2><ul>{links.map(([href, label, description]) =>
-    <li key={`${href}:${label}`}><a href={hrefFor(href)}>{label}</a>{description && `: ${description}`}</li>)}</ul></section>;
+function SolutionBanner({ page, hrefFor }) {
+  const { jumbotron, intro } = page.data;
+  return <div className="jumbotron jumbotron-fluid featured" style={jumbotron?.image && {
+    background: `#042E54 url(${hrefFor(jumbotron.image)}) no-repeat center / cover`,
+    boxShadow: 'inset rgba(0, 0, 0, .33) 0 20rem 9rem -9rem, inset rgba(0, 0, 0, .25) 0 22rem',
+  }}>
+    <div className="container"><div className="col-md-7">
+      <a href={page.route}>
+        <h1 className="h3 fw-bold">{page.metadata.title}</h1>
+        {intro && <p dangerouslySetInnerHTML={{ __html: intro }} />}
+      </a>
+    </div></div>
+  </div>;
+}
+
+function SolutionVideos({ videos }) {
+  return <section className="jumbotron media-row">
+    <h2 className="visually-hidden">Videos</h2>
+    {videos.map(({ id, title, short }) => <a className="card media" key={id} href={`https://youtu.be/${id}`}>
+      <img className="card-img-top" src={`https://img.youtube.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" />
+      <div className="card-block"><h3 className="media-title">{title}</h3>{short && <p className="short">{short}</p>}</div>
+    </a>)}
+  </section>;
 }
 
 function Solution({ page, hrefFor }) {
   const { data, posts } = page;
   return <>
-    <p><a href={hrefFor('/solutions/')}>All Jenkins use cases</a></p>
-    {data.jumbotron?.image && <img src={hrefFor(data.jumbotron.image)} alt="" className="img-fluid" />}
-    {data.intro && <p dangerouslySetInnerHTML={{ __html: data.intro }} />}
-    {data.steps?.length > 0 && <section><h2>Getting started with {data.usecase}</h2>
-      <ol>{data.steps.map((step) => <li key={step.title}><a href={hrefFor(step.href)}>{step.title}</a> {step.short}</li>)}</ol>
-    </section>}
-    {data.videos?.length > 0 && <section><h2>Videos</h2>
-      <ul>{data.videos.map(({ id, title, short }) => <li key={id}><a href={`https://youtu.be/${id}`}>{title}</a> {short}</li>)}</ul>
-    </section>}
-    <div className="row"><div className="col-md-8"><Body html={page.html} />
-      {posts.length > 0 && <><h2>Recent posts</h2><BlogCards posts={posts} /></>}
-    </div><aside className="col-md-4">
-      <SolutionLinks title={`${data.usecase} articles`} links={data.articles} hrefFor={hrefFor} />
-      <SolutionLinks title={`${data.usecase} plugins for Jenkins`} links={data.plugins} hrefFor={hrefFor} />
-    </aside></div>
+    <SolutionBanner page={page} hrefFor={hrefFor} />
+    {data.videos?.length > 0 && <SolutionVideos videos={data.videos} />}
+    <div className="container">
+      {data.steps?.length > 0 && <section><h2>Getting started with {data.usecase}</h2>
+        <ol>{data.steps.map((step) => <li key={step.title}><a href={hrefFor(step.href)}>{step.title}</a> {step.short}</li>)}</ol>
+      </section>}
+      <div className="row body"><div className="col-md-8"><Body html={page.html} />
+        {posts.length > 0 && <><h2>Recent posts</h2><BlogCards posts={posts} /></>}
+      </div><aside className="col-md-4">
+        {data.articles?.length > 0 && <section><h2 className="h5 fw-bold">Jenkins ♥ {data.usecase} Articles</h2>
+          <ul className="ji-dated-list">{data.articles.map(([href, title]) => <li className="post" key={href}>
+            <a className="article" href={hrefFor(href)}><h3 className="h6 title">{title}</h3></a>
+            <div className="url">{URL.parse(href)?.host}</div>
+          </li>)}</ul>
+        </section>}
+        {data.plugins?.length > 0 && <section><h2 className="h5 fw-bold">{data.usecase} plugins for Jenkins</h2>
+          <ul className="ji-dated-list ji-item-list plugins">{data.plugins.map(([href, title, description]) => <li className="post" key={href}>
+            <a className="article" href={hrefFor(href)}><h3 className="h6 title">{title}</h3><p className="url">{description}</p></a>
+          </li>)}</ul>
+        </section>}
+        <p><a href={hrefFor('/solutions/')}>All Jenkins use cases</a></p>
+      </aside></div>
+    </div>
   </>;
 }
 

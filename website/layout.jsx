@@ -113,6 +113,7 @@ function Document({ page, canonical, nav, hrefFor, stylePath, indexable }) {
   const docs = page.route.startsWith('/doc/') && page.kind !== 'pipeline-examples';
   const home = page.kind === 'home';
   const events = page.kind === 'events-index';
+  const solution = page.kind === 'solution';
   const artwork = page.kind === 'artwork';
   const download = page.kind === 'release-download';
   const titleId = page.kind === 'project-roadmap' ? 'jenkins-roadmap'
@@ -172,13 +173,13 @@ function Document({ page, canonical, nav, hrefFor, stylePath, indexable }) {
         <SiteHeader page={page} hrefFor={hrefFor} />
         {pluginFrame ? <CompatibilityContent page={page} hrefFor={hrefFor} /> :
         <div className={docs || security ? 'app-container doc-grid'
-          : home ? 'home-layout' : page.kind === 'blog-authors' ? 'container author-directory'
+          : home ? 'home-layout' : solution ? undefined : page.kind === 'blog-authors' ? 'container author-directory'
             : blog ? `app-container ${page.kind === 'post' ? 'blog-post-layout' : 'app-blog-page'}`
             : changelog ? 'app-container app-container--compact app-changelog' : events ? 'container pt-5'
               : artwork ? 'app-container app-container--compact app-artwork'
                 : page.projectSidebar ? 'app-container app-project-grid' : 'app-container'}>
           <main id="main-content" tabIndex={-1}>
-            {!home && !blog && !changelog && !events && !template && page.kind !== 'not-found' &&
+            {!home && !blog && !changelog && !events && !solution && !template && page.kind !== 'not-found' &&
               <h1 id={titleId}>
                 {title}{(artwork || download) && <HeadingPermalink
                   className={artwork ? 'artwork-permalink' : 'download-permalink'} id={titleId} label={title} />}
