@@ -1,4 +1,5 @@
 import React from 'react';
+import { AuthorLinks, AuthorProfile } from './blog.jsx';
 
 const gsoc = '/projects/gsoc/';
 const jep14 = 'https://github.com/jenkinsci/jep/tree/master/jep/14';
@@ -8,10 +9,10 @@ function Html({ html }) {
   return html && <div dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-function People({ people, hrefFor }) {
-  return people.map(({ name, route }, index) => (
+function People({ people }) {
+  return people.map((person, index) => (
     <React.Fragment key={index}>
-      {index > 0 && ', '}{route ? <a href={hrefFor(route)}>{name}</a> : name}
+      {index > 0 && ', '}{person.route ? <AuthorLinks authors={[person]} /> : person.name}
     </React.Fragment>
   ));
 }
@@ -37,7 +38,7 @@ function Ideas({ page, hrefFor }) {
             <td>
               <a href={discussion && idea.discussion ? hrefFor(idea.discussion) : idea.route}><strong>{idea.title}</strong></a>
               {idea.goal && <><br />{idea.goal}</>}
-              {!discussion && idea.mentors.length > 0 && <><br /><strong>Potential mentors: </strong><People people={idea.mentors} hrefFor={hrefFor} /></>}
+              {!discussion && idea.mentors.length > 0 && <><br /><strong>Potential mentors: </strong><People people={idea.mentors} /></>}
             </td>
             <td>{idea.category ?? 'Undefined'}</td>
             {!discussion && <td>{idea.skills.join(', ')}</td>}
@@ -70,12 +71,13 @@ function Adopters({ page }) {
   </>;
 }
 
-function Board({ page, hrefFor }) {
-  const card = (person) => <article key={`${person.name}-${person.start}-${person.role}`}>
-    <h3>{person.role && `${person.role}: `}<People people={[person]} hrefFor={hrefFor} /></h3>
-    <Html html={person.html} />
-    {person.start && <p><strong>Term:</strong> {person.start} – {person.end}</p>}
-  </article>;
+function Board({ page }) {
+  const card = (person) => <React.Fragment key={`${person.name}-${person.start}-${person.role}`}>
+    {person.role && <h3>{person.role}</h3>}
+    <AuthorProfile author={person}>
+      {person.start && <p><strong>Term:</strong> {person.start} – {person.end}</p>}
+    </AuthorProfile>
+  </React.Fragment>;
   return <>
     {page.past ? <>
       <h2>Founder</h2>
@@ -83,10 +85,10 @@ function Board({ page, hrefFor }) {
       {card(page.founder)}
     </> : <p>The Jenkins <a href="/project/governance/#governance-board">governance document</a> establishes a five-member board. Contact the board confidentially at <a href="mailto:jenkinsci-board@googlegroups.com">jenkinsci-board@googlegroups.com</a>.</p>}
     <h2>{page.past ? 'Past board members' : 'Current board members'}</h2>
-    {page.members.map(card)}
+    <div className="app-authors">{page.members.map(card)}</div>
     <h2>{page.past ? 'Past officers' : 'Officers'}</h2>
     {!page.past && <p>The Governance Board empowers officers under the <a href="/project/team-leads/">Team Leads</a> structure.</p>}
-    {page.officers.map(card)}
+    <div className="app-authors">{page.officers.map(card)}</div>
     {!page.past && <>
       <h2>References</h2>
       <ul>
@@ -157,7 +159,7 @@ function Suggest({ page }) {
   </>;
 }
 
-function GsocDetail({ page, hrefFor }) {
+function GsocDetail({ page }) {
   const { metadata, team, links } = page;
   const idea = metadata.layout === 'gsocprojectidea';
   const draft = links.find(({ label }) => label === 'draft')?.href;
@@ -168,14 +170,14 @@ function GsocDetail({ page, hrefFor }) {
     {skills.length > 0 && <p><strong>Skills to study/improve:</strong> {skills.join(', ')}</p>}
     {idea && metadata.status === 'draft' && <p>This idea is still under discussion. You can apply, but the scope and implementation may change.</p>}
     {!idea && <><h2>Team</h2><ul>
-      {team.contributor && <li>{metadata.layout === 'gsocproject' ? 'Student' : 'Contributor'}: <People people={[team.contributor]} hrefFor={hrefFor} /></li>}
-      <li>Mentors: <People people={team.mentors} hrefFor={hrefFor} /></li>
-      {team.advisors.length > 0 && <li>Advisors: <People people={team.advisors} hrefFor={hrefFor} /></li>}
+      {team.contributor && <li>{metadata.layout === 'gsocproject' ? 'Student' : 'Contributor'}: <People people={[team.contributor]} /></li>}
+      <li>Mentors: <People people={team.mentors} /></li>
+      {team.advisors.length > 0 && <li>Advisors: <People people={team.advisors} /></li>}
     </ul></>}
     <h2>Details</h2>
     {metadata.showGoogleDoc && draft && <p>The details are available in the <a href={draft}>project draft</a>.</p>}
     <Html html={page.html} />
-    {idea && <><h2>Potential mentors</h2><p><People people={team.mentors} hrefFor={hrefFor} /></p></>}
+    {idea && <><h2>Potential mentors</h2><p><People people={team.mentors} /></p></>}
     <h2>Project links</h2>
     <ul>
       {links.map(({ label, href }) => <li key={label}><a href={href}>{{

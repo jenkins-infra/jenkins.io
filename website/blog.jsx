@@ -9,7 +9,7 @@ export function Avatar({ author, profile = false }) {
   </span>;
 }
 
-function AuthorLinks({ authors, compact = false }) {
+export function AuthorLinks({ authors, compact = false }) {
   return authors.map((author) => <a key={author.id} className="app-author-link" href={author.route}
     aria-label={compact ? author.name : undefined} data-user-name={compact ? author.name : undefined}>
     <Avatar author={author} />{!compact && <span>{author.name}</span>}
@@ -50,28 +50,31 @@ function IconLink({ icon, title, href, share, desktopOnly }) {
   </a>;
 }
 
+function AuthorButtons({ author: { memberships, social } }) {
+  return (memberships?.length > 0 || social?.length > 0) && <div className="app-social-media-buttons__container">
+    {memberships?.length > 0 && <ul className="app-social-media-buttons" aria-label="Special Interest Groups">
+      {memberships.map(({ logo, route, title, role }) => {
+        const label = `${title} ${role}`;
+        return <li key={route}><a href={route} className="app-button" aria-label={label} data-tooltip={label}>
+          <img className="author-sig-logo" src={logo} alt="" loading="lazy" />
+        </a></li>;
+      })}
+    </ul>}
+    {social?.length > 0 && <ul className="app-social-media-buttons" aria-label="Social links">
+      {social.map(([icon, label, href]) => <li key={icon}>
+        <a href={href} className={`app-button app-social-media-button-${icon}`} aria-label={label} data-tooltip={label}>
+          <span className="author-social-icon" aria-hidden="true" style={{ maskImage: `url(/images/symbols/${icon}.svg)` }} />
+        </a>
+      </li>)}
+    </ul>}
+  </div>;
+}
+
 function AuthorDirectoryCard({ author }) {
-  const { memberships, social } = author;
   return <div className="author-card">
     <a className="author name stretched-link" href={author.route}>{author.name}</a>
     <Avatar author={author} profile />
-    {(memberships.length > 0 || social?.length > 0) && <div className="app-social-media-buttons__container">
-      {memberships.length > 0 && <ul className="app-social-media-buttons" aria-label="Special Interest Groups">
-        {memberships.map(({ logo, route, title, role }) => {
-          const label = `${title} ${role}`;
-          return <li key={route}><a href={route} className="app-button" aria-label={label} data-tooltip={label}>
-            <img className="author-sig-logo" src={logo} alt="" loading="lazy" />
-          </a></li>;
-        })}
-      </ul>}
-      {social?.length > 0 && <ul className="app-social-media-buttons" aria-label="Social links">
-        {social.map(([icon, label, href]) => <li key={icon}>
-          <a href={href} className={`app-button app-social-media-button-${icon}`} aria-label={label} data-tooltip={label}>
-            <span className="author-social-icon" aria-hidden="true" style={{ maskImage: `url(/images/symbols/${icon}.svg)` }} />
-          </a>
-        </li>)}
-      </ul>}
-    </div>}
+    <AuthorButtons author={author} />
   </div>;
 }
 
@@ -90,13 +93,15 @@ function BlogTagPicker({ tags, selectedTag }) {
   </div>;
 }
 
-function AuthorProfile({ author, archive }) {
+export function AuthorProfile({ author, archive, children }) {
   return <div className="app-author">
     <Avatar author={author} profile />
     <div className="app-author__content">
       {archive ? <h1 className="app-author__name">{author.name}</h1>
-        : <p className="app-author__name"><a href={author.route}>{author.name}</a></p>}
+        : <p className="app-author__name">{author.route ? <a href={author.route}>{author.name}</a> : author.name}</p>}
       {author.html ? <div dangerouslySetInnerHTML={{ __html: author.html }} /> : <p>This author has no biography defined.</p>}
+      {children}
+      <AuthorButtons author={author} />
     </div>
   </div>;
 }

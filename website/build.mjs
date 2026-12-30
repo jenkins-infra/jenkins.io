@@ -143,7 +143,7 @@ async function buildWebsite(render) {
   pages.push(...await loadCompatibilityPages(contentDir, authored.pages, legacyOrigin, assets));
   pages.push(await loadHome(contentDir, assets, blog.pages));
   const [projects, releases, security, references] = await Promise.all([
-    loadProjects(contentDir, legacyOrigin, assets),
+    loadProjects(contentDir, legacyOrigin, assets, blog.profiles),
     loadReleases(contentDir, legacyOrigin, assets, {
       checksumFor: (version) => loadWarChecksum(version, { cacheDir: join(buildDir, 'war-checksums') }),
     }),
