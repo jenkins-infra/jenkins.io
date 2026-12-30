@@ -1,0 +1,341 @@
+---
+layout: post
+title: "All Metrics of a Build in One Place: The New Metrics Aggregation Plugin"
+tags:
+- metrics
+- coverage
+- warnings
+- ux
+- plugins
+author: uhafner
+opengraph:
+  image: /images/post-images/2027/01/metrics-aggregation/insights-overview.png
+description: >
+  The Metrics Aggregation plugin has been rewritten from scratch:
+  it combines the results of the Coverage, Warnings, JUnit, and Forensics plugins, so that you can find the risky files of your project,
+  see all results of a file in a single source code view, and build your own dashboard of trend charts.
+---
+
+Which files of my project should I worry about?
+Jenkins already knows a lot about the answer, but the knowledge is spread over several plugins.
+The plugin:coverage[Coverage] plugin knows which files are poorly tested, the plugin:warnings-ng[Warnings] plugin knows where the static analysis tools complain, and the plugin:forensics-api[Forensics] plugin knows which files are changed all the time.
+A file with a low coverage might be harmless.
+A file that is complex, poorly tested, and changed every week is not.
+
+The plugin:metrics-aggregation[Metrics Aggregation] plugin brings these results together.
+I have rewritten it from scratch in the last weeks, and in this post I would like to show you what it can do now.
+It builds on the new user interface that I presented in my link:/blog/2026/12/08/coverage-and-warnings-in-the-new-build-page/[post about the new Coverage and Warnings tabs].
+
+image::/images/post-images/2027/01/metrics-aggregation/insights-overview.png[Overview of the Insights tab,width=800,role=center]
+
+== From a master thesis to a rewrite
+
+The plugin is not new: Andreas Pabst, one of my master students at the Munich University of Applied Sciences, created the first version in 2019 and 2020 as part of a master thesis.
+I usually choose the topics of such theses from my own research area, so that my students build something that lives on as open source after their thesis is finished.
+The idea to combine the metrics of all plugins in one place is still convincing, but over the years, the code no longer matched the plugins it relied on.
+So I am continuing this work: I kept the ideas and replaced the code.
+
+The most important decision was to drop the plugin's own data model.
+All metrics are now stored in the link:https://github.com/jenkinsci/coverage-model[coverage-model], the library that the Coverage plugin already uses for its reports.
+It provides a tree of modules, packages, files, classes, and methods, and it knows how to aggregate, format, and compare the values.
+
+I developed the new version together with Claude, an AI coding assistant.
+This allowed me to move much faster than I could have on my own, especially with the user interface.
+The architecture, the look and feel, and the decision about what gets merged remained my job, and I tried out each view with real build results.
+
+== Getting started
+
+Install the plugin, and you are done: there is no configuration and no mandatory pipeline step.
+The metrics are computed on demand from the results that the other plugins have already recorded in a build.
+
+There is one requirement: the plugin contributes its views to the new build page of Jenkins, which is still an experimental feature.
+You can enable it for your user account in the user menu under *Experiments*.
+A build then shows up to two additional tabs: *Insights* with the metrics of the files, and *Trends* with the charts of all plugins.
+
+// TODO: update the versions of Metrics Aggregation (PR #79) and Coverage (PR #955) in the table as soon as the CRAP score has been released
+The following plugins provide metrics.
+You need only those that you already use in your builds.
+
+[cols="2,4,2",options="header"]
+|===
+|Plugin |Metrics |Version
+
+|plugin:metrics-aggregation[Metrics Aggregation]
+|Software metrics like lines of code, complexity, or cohesion (step `recordMetrics`, see below)
+|2.301 or newer
+
+|plugin:coverage[Coverage]
+|Line, branch, instruction, and mutation coverage, tests, software metrics, and the CRAP score
+|4.3704 or newer
+
+|plugin:warnings-ng[Warnings]
+|Number of warnings and errors of all static analysis tools
+|13.10563 or newer
+
+|plugin:forensics-api[Forensics API] with plugin:git-forensics[Git Forensics]
+|Number of authors and commits, code churn
+|4.2001 or newer (Forensics API)
+
+|plugin:junit[JUnit]
+|Number of tests and success rate
+|any recent version
+|===
+
+If you have used the old version: the step `metrics` and the column for the job list are gone.
+Please use the new step `recordMetrics` instead.
+
+== Insights: finding the risky files
+
+Let's look for the risky files in a real project: the coverage-model itself.
+For this demo, I removed some of the warning suppressions in the source code, otherwise there would be hardly any warnings to show.
+
+The *overview* (see the picture above) summarizes the whole project: the number of files, authors, and commits, the coverage, and the total and worst values of all other metrics.
+The project looks healthy: 97% line coverage and 91% mutation coverage.
+But these are average values, and they hide the interesting files.
+
+The *scatter plot* shows one point for each file.
+By default, it compares the line coverage with the cyclomatic complexity, but you can select any metric for the axes and for the size of the points.
+Complex and poorly tested files are at the top left, simple and well tested files are at the bottom right.
+
+image::/images/post-images/2027/01/metrics-aggregation/insights-scatter.png[Scatter plot of line coverage and cyclomatic complexity,width=800,role=center]
+
+The *treemap* shows the same data in the folder structure of the project, and the *histogram* shows how the values of a metric are distributed.
+When you click a bar of the histogram, the matching files are shown in the table.
+
+The table of *files* is the most powerful view.
+It contains one row for each file and one column for each metric, and you can filter the files with an expression.
+Let's search for the larger files whose tests miss too many mutations:
+
+----
+LOC > 200 and MUTATION < 85
+----
+
+image::/images/post-images/2027/01/metrics-aggregation/insights-files.png[Table of files that is filtered by an expression,width=800,role=center]
+
+Five of the 289 files are left.
+One of them is `JacocoParser.java`: it has the highest complexity and the most warnings of these files.
+So let's have a closer look.
+
+== One file, all results
+
+A click on the name of a file opens its details.
+At the top, you see the metrics of all plugins side by side.
+In our example, we learn that `JacocoParser.java` has also been changed in 72 commits by 6 authors.
+So this file is not only complex, it is also a file that developers have to touch regularly.
+
+image::/images/post-images/2027/01/metrics-aggregation/file-metrics.png[Metrics of a single file,width=800,role=center]
+
+=== Which method is the riskiest one?
+
+Below the metrics, a table lists the methods of the file with their coverage and software metrics.
+The most interesting column is *CRAP*: this score (Change Risk Anti-Patterns) combines the complexity and the line coverage of a method into a single value that shows how risky it is to change this method:
+
+----
+CRAP = complexity² × (1 − line coverage)³ + complexity
+----
+
+The score of a fully tested method is just its complexity, but it grows quickly if tests are missing.
+Both values are taken from the coverage report: tools like JaCoCo measure the complexity in the bytecode, so it might differ slightly from the value in the column *Cyclomatic*, which is based on the source code.
+Values greater than 30 are usually considered risky, so they are highlighted.
+The score of a file is the highest score of its methods.
+You can use it like any other metric, e.g., to find all files with a risky method with the filter `CRAP > 30`.
+
+image::/images/post-images/2027/01/metrics-aggregation/file-methods.png[Methods of a file sorted by their CRAP score,width=800,role=center]
+
+In our example, all methods are far below this threshold: the file is complex as a whole, but it is split into small and well tested methods.
+Still, the score tells us where to start reading: `readModule` and `readPackage` are at the top of the list.
+
+=== The source code with the results of all plugins
+
+The part I like most is at the bottom of the page: the *source code* with the results of all plugins in a single view.
+The warnings are shown as cards below the affected lines, and so are the mutations that have not been killed by a test.
+A colored stripe on the left side shows the coverage of each line.
+With the checkboxes above the source code, you can show or hide the results of each plugin.
+
+image::/images/post-images/2027/01/metrics-aggregation/file-source.png[Source code with warnings, coverage, and mutations,width=800,role=center]
+
+Until now, you had to open the Coverage and the Warnings plugin in two browser tabs and compare the line numbers.
+Now everything is in one place, and this paid off while I was taking the screenshot above.
+Line 161 is never executed, although the parser is tested with many reports.
+The reason is in the line before: the condition checks `startElement` instead of `nextElement`, so it can never be true.
+The affected method is `readPackage`, the one with the second highest CRAP score in this file.
+The surrounding code is marked as duplicated, which is a typical place for such a copy and paste mistake.
+Luckily, this link:https://github.com/jenkinsci/coverage-model/issues/436[bug] is harmless, since the values of a package are computed from its files anyway.
+
+NOTE: The source code is available only if one of the steps `recordCoverage`, `recordIssues`, or `recordMetrics` has stored it in the build.
+By default, it is kept for the last build only, see the option `sourceCodeRetention` of these steps.
+
+== Trends: your own dashboard
+
+The *Trends* tab shows the history of your project as a dashboard of tiles.
+It combines the charts of all plugins: test results, coverage, lines of code, complexity, warnings, and the activity in the repository.
+A chart is available as soon as two builds have results.
+
+image::/images/post-images/2027/01/metrics-aggregation/trends.png[Dashboard with the trend charts of all plugins,width=800,role=center]
+
+Click *Customize* to adapt the dashboard to your needs, similar to the widgets on a tablet.
+You can move the tiles with drag and drop, choose one of three sizes, and remove the charts that you are not interested in.
+A gallery shows a preview of all remaining charts, e.g., the duration of the tests or the warnings of an individual tool.
+The layout is stored in your browser and is used for all jobs.
+
+image::/images/post-images/2027/01/metrics-aggregation/trends-gallery.png[Gallery to add charts to the dashboard,width=800,role=center]
+
+== Where do the software metrics come from?
+
+Coverage and warnings are familiar results of a build, but who measures the complexity or the cohesion of a class?
+In the first version of the plugin, a patched version of link:https://pmd.github.io[PMD] did this job inside of Jenkins.
+Today, measuring is part of the build, and Jenkins only reads the report.
+This has the advantage that you get the same numbers on your local machine.
+
+The patched PMD still exists: I publish it on Maven Central.
+You can use it in the Maven PMD plugin to write a report with the metrics:
+
+[source,xml]
+----
+<plugin>
+  <groupId>org.apache.maven.plugins</groupId>
+  <artifactId>maven-pmd-plugin</artifactId>
+  <version>3.28.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>edu.hm.hafner</groupId>
+      <artifactId>pmd-core</artifactId>
+      <version>7.30.0-metrics</version>
+    </dependency>
+    <dependency>
+      <groupId>edu.hm.hafner</groupId>
+      <artifactId>pmd-java</artifactId>
+      <version>7.30.0-metrics</version>
+    </dependency>
+  </dependencies>
+  <executions>
+    <execution>
+      <id>run-pmd-metrics</id>
+      <goals>
+        <goal>pmd</goal>
+      </goals>
+      <phase>verify</phase>
+      <configuration>
+        <targetDirectory>${project.build.directory}/metrics</targetDirectory>
+        <rulesets>
+          <ruleset>/category/java/metric.xml</ruleset>
+        </rulesets>
+        <format>net.sourceforge.pmd.renderers.MetricsRenderer</format>
+        <includeTests>false</includeTests>
+      </configuration>
+    </execution>
+  </executions>
+</plugin>
+----
+
+Then record the report in your pipeline with the new step `recordMetrics`:
+
+[source,groovy]
+----
+recordMetrics pattern: '**/target/metrics/pmd.xml'
+----
+
+If you already record these reports with the parser `METRICS` of the Coverage plugin, you do not need to change anything: the metrics are shown as well.
+
+=== A simple format for other tools
+
+The plugin does not care which tool has written the report.
+The format is a simple XML file, so other tools and other programming languages can provide metrics as well:
+
+[source,xml]
+----
+<metrics projectName="my-project">
+  <package name="edu.hm.hafner.util">
+    <file name="src/main/java/edu/hm/hafner/util/Ensure.java">
+      <class name="Ensure">
+        <metric name="NCSS" value="149"/>
+        <method name="that" beginline="47">
+          <metric name="CyclomaticComplexity" value="1"/>
+          <metric name="CognitiveComplexity" value="0"/>
+        </method>
+      </class>
+    </file>
+  </package>
+</metrics>
+----
+
+The names of the metrics are defined in the coverage-model, so a new metric needs to be added there first.
+
+=== The next step: architecture metrics
+
+Patching each new release of PMD has become too much work, so this is not a solution for the future.
+As part of a bachelor thesis, one of my students is currently developing a separate Maven plugin that will replace the patched PMD.
+It analyzes the `pom.xml` and the Java files of a project, and it will provide architecture metrics in addition to the metrics that you have seen in this post.
+Since it writes the same XML format, you will just need to replace the Maven plugin: the Jenkins part of your pipeline remains the same.
+This is still work in progress, and we will share the details as soon as there is something to try out.
+// TODO: add the link to the repository and two or three examples of architecture metrics as soon as they are available
+
+I like how this closes the circle: a master thesis started this plugin, and a bachelor thesis is now extending it.
+
+== Under the hood
+
+Combining the results of several plugins sounds simple: just merge the values of files with the same path.
+In practice, the plugins do not agree on the path of a file.
+Coverage reports often contain paths relative to the source folder (`edu/hm/Foo.java`), Git uses paths relative to the root of the repository, and JUnit knows only the name of the test class.
+The plugin matches these paths automatically and writes each mapping to the *Log Messages* page.
+So if a file is shown twice or a value is missing, this page is the first place to look.
+
+The second lesson was that not all values can be added up.
+If five files have been changed by two authors each, then the project does not have ten authors.
+The number of authors and commits is therefore computed separately for each folder and for the whole project, based on the distinct authors and commits.
+
+== Add your own metrics
+
+The integration of the Coverage, Warnings, and Forensics plugins is not hard-coded.
+Each plugin contributes its results by implementing extension points, and your plugin can do the same:
+
+* `MetricsProvider` provides the metrics of the files.
+* `TrendChartProvider` provides charts for the dashboard.
+* `SourceMarkerProvider` (part of the plugin:prism-api[Prism API] plugin) provides markers for the source code view.
+
+A metrics provider returns a tree with a node for each file.
+Here is the essential part of such a provider:
+
+[source,java]
+----
+@OptionalExtension(requirePlugins = "metrics-aggregation")
+public class MyMetricsProvider extends MetricsProvider {
+    @Override
+    public String getId() {
+        return "my-plugin";
+    }
+
+    @Override
+    public String getDisplayName() {
+        return "My Plugin";
+    }
+
+    @Override
+    public Set<Metric> getProvidedMetrics() {
+        return Set.of(Metric.VULNERABILITIES);
+    }
+
+    @Override
+    public Node createTree(Run<?, ?> run, FilteredLog log) {
+        var root = new ModuleNode(getDisplayName());
+        // Add the files with the results of your plugin
+        var file = new FileNode("Foo.java", "src/main/java/edu/hm/Foo.java");
+        file.addValue(new Value(Metric.VULNERABILITIES, 3));
+        root.addChild(file);
+        return root;
+    }
+}
+----
+
+More details are available in the link:https://github.com/jenkinsci/metrics-aggregation-plugin#adding-a-metrics-source[documentation of the plugin].
+
+== What's next
+
+The plugin currently shows the state of a single build.
+An obvious next step is to show what has changed: which files got worse compared to the reference build?
+Another idea is to add quality gates for the aggregated metrics.
+I have not decided yet what comes first, so your feedback makes a difference.
+
+Please give the plugin a try and tell me what you think!
+Feedback is welcome as issues in the link:https://github.com/jenkinsci/metrics-aggregation-plugin/issues[GitHub repository] of the plugin or in the link:https://community.jenkins.io/[Jenkins community forum].
+And if you maintain a plugin that knows something interesting about the files of a build, I would be happy to see it as an additional source of metrics.
