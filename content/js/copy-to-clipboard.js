@@ -19,6 +19,7 @@ $(function () {
       var code, language, lang, copy, toast, toolbox;
       if (pre.classList.contains("highlight")) {
         code = pre.querySelector("code");
+        if (!code) return;
         if ((language = code.dataset.lang) && language !== "console") {
           (lang = document.createElement("span")).className = "source-lang";
           lang.appendChild(document.createTextNode(language));
@@ -40,13 +41,16 @@ $(function () {
       if (lang) toolbox.appendChild(lang);
       if (supportsCopy) {
         (copy = document.createElement("button")).className = "copy-button";
+        copy.type = "button";
         copy.setAttribute("title", "Copy to clipboard");
+        copy.setAttribute("aria-label", "Copy to clipboard");
         if (svgAs === "svg") {
           var svg = document.createElementNS(
             "http://www.w3.org/2000/svg",
             "svg"
           );
           svg.setAttribute("class", "copy-icon");
+          svg.setAttribute("aria-hidden", "true");
           var use = document.createElementNS(
             "http://www.w3.org/2000/svg",
             "use"
@@ -58,7 +62,7 @@ $(function () {
           svg.appendChild(use);
           copy.appendChild(svg);
         } else {
-          copy.innerHTML = `<ion-icon size="large" name="copy-outline" class="copy-icon"></ion-icon>`;
+          copy.innerHTML = `<ion-icon size="large" name="copy-outline" class="copy-icon" aria-hidden="true"></ion-icon>`;
         }
         (toast = document.createElement("span")).className = "copy-toast";
         toast.appendChild(document.createTextNode("Copied!"));

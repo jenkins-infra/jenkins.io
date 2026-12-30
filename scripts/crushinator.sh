@@ -15,7 +15,7 @@ if [ $? -ne 0 ]; then
 fi;
 
 if [ -d "$TARGETPATH" ]; then
-    find "$TARGETPATH" -name *.png -exec pngcrush -ow -noforce -reduce {} ";"
+    find "$TARGETPATH" -name '*.png' -exec pngcrush -ow -noforce -reduce {} ";"
 else
     pngcrush -ow -noforce -reduce "$TARGETPATH"
 fi;
