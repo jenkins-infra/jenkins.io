@@ -14,6 +14,10 @@ export function ProjectSidebar({ sidebar, hrefFor }) {
         <h2 id="project-outline-title">On this page</h2>
         <Outline entries={sidebar.outline} />
       </nav>}
+      {sidebar.connections.length > 0 && <section aria-labelledby="project-connect-title">
+        <h2 id="project-connect-title">Connect</h2>
+        <ul>{sidebar.connections.map(({ label, href }) => <li key={label}><a href={hrefFor(href)}>{label}</a></li>)}</ul>
+      </section>}
       {sidebar.recent.length > 0 && <section aria-labelledby="project-recent-posts-title">
         <h2 id="project-recent-posts-title">Recent Blog Posts</h2>
         <ul>{sidebar.recent.map(({ route, metadata }) => <li key={route}><a href={hrefFor(route)}>{metadata.title}</a></li>)}</ul>

@@ -28,11 +28,41 @@ export function projectOutline(outline, article) {
   return entries(parseFragment(outline).childNodes.find((node) => node.tagName === 'ul'));
 }
 
-export function projectSidebar(page, posts) {
+const asIs = (value) => value;
+const under = (base) => (value) => /^https?:/.test(value) ? value : base + value;
+const connectLinks = [
+  ['Mailing list', { googlegroup: under('https://groups.google.com/g/'), mailinglist: asIs }],
+  ['Chat', {
+    gitter: under('https://app.gitter.im/#/room/#'),
+    matrix: (room) => `https://matrix.to/#/${/^[#!]/.test(room) ? '' : '#'}${room}`,
+    chat: asIs,
+  }],
+  ['GitHub', { github: under('https://github.com/') }],
+  ['Meetings', { meetings: asIs }],
+  ['Forum', { forum: under('https://community.jenkins.io/c/contributing/') }],
+];
+
+// Each kind of link comes from the page, else its project, else its SIG. GSoC layouts belong to the gsoc project.
+function connect({ layout, links, project, sig }, pages) {
+  const parent = pages.get(`/projects/${project ?? (layout.startsWith('gsoc') && 'gsoc')}/`)?.metadata;
+  const group = pages.get(`/sigs/${sig ?? parent?.sig}/`)?.metadata;
+  const sources = [links, parent?.links, group?.links];
+  return connectLinks.flatMap(([label, urls]) => {
+    for (const source of sources) {
+      for (const [key, url] of Object.entries(urls)) {
+        if (source?.[key]) return { label, href: url(source[key]) };
+      }
+    }
+    return [];
+  });
+}
+
+export function projectSidebar(page, posts, pages) {
   if (page.redirect || !hasProjectSidebar(page.metadata)) return;
   const { tags, noblogs, layout, showGoogleDoc, links } = page.metadata;
   const wanted = new Set(Array.isArray(tags) ? tags : (tags ?? '').split(',').map((value) => value.trim()).filter(Boolean));
   const recent = noblogs ? [] : posts.filter((post) => tags == null || post.tags.some(({ name }) => wanted.has(name))).slice(0, 10);
   const outline = layout === 'gsodproject' && showGoogleDoc && links?.draft ? [] : page.outline ?? [];
-  if (outline.length || recent.length) return { outline, recent };
+  const connections = connect(page.metadata, pages);
+  if (outline.length || connections.length || recent.length) return { outline, connections, recent };
 }

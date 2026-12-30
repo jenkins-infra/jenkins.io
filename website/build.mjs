@@ -159,8 +159,9 @@ async function buildWebsite(render) {
     loadLegacyRedirects(contentDir),
   ]);
   pages.push(...guides, ...legacyRedirects);
+  const pagesByRoute = new Map(pages.map((page) => [page.route, page]));
   for (const page of pages) {
-    const sidebar = projectSidebar(page, blog.posts);
+    const sidebar = projectSidebar(page, blog.posts, pagesByRoute);
     if (sidebar) page.projectSidebar = sidebar;
   }
   const publicFiles = await loadPublicFiles(contentDir, pages, {
