@@ -1,0 +1,135 @@
+---
+layout: post
+title: "Plugin of the Month – January 2027: Explain Error Plugin"
+tags:
+- plugins
+- community
+- ai
+- plugin-of-the-month
+authors:
+- shenxianpeng
+description: "Find out why a Jenkins build failed without reading the whole log, or hand the failure to your coding agent."
+opengraph:
+  image: /images/post-images/2027/01/explain-error-console.png
+---
+
+When the plugin:explain-error[Explain Error Plugin] was released in July 2025, a failed Jenkins build often meant copying the error from the console log and pasting it into an AI chat such as ChatGPT.
+The plugin took over that step.
+You click a button on the failed build, and the AI's explanation appears in Jenkins.
+
+At launch it worked with one AI provider, OpenAI.
+A year and a half later it works with twelve, masks the secrets it recognizes before it sends a log, and can hand a failure to your coding agent when no provider is set up.
+This post shows what it does today.
+
+== Explain a Failed Build
+
+Once you've set up an AI provider, a failed build has an *Explain Error* button on its console page.
+Click it, and the plugin sends log lines from the steps that failed to the provider, then shows a structured answer above the log: what went wrong, how to fix it and the log lines where it failed.
+With `explainError()` in your Pipeline, failed builds are explained without the click.
+
+image::/images/post-images/2027/01/explain-error-console.png[An explanation above the console log of a failed build,link="/images/post-images/2027/01/explain-error-console.png"]
+
+Here a test failed with a `NullPointerException`.
+The explanation traces it to the currency converter, which has no rate for Japanese yen.
+With an answer like this, you often don't need to read the raw log.
+AI still gets things wrong sometimes, so check the log lines it points to before you change any code.
+
+You choose the AI provider.
+OpenAI, Anthropic, Google Gemini, Azure OpenAI, and AWS Bedrock are among the twelve the plugin supports, and it can also use your company's own AI gateway.
+
+== Without an AI Provider
+
+If you haven't set up a provider, the console page has a *Copy for AI agent* button instead.
+It copies a write-up of the failure to your clipboard: the log of the steps that failed, with the stage, the command, the repository, the branch and the commit.
+Paste it into Claude Code, Codex or another agent in a checkout of your repository, and ask it to fix the build.
+It needs no API key, and the plugin itself sends nothing to an AI.
+
+image::/images/post-images/2027/01/explain-error-copy-button.png[The Copy for AI agent button on the console page of a failed build, with a notice that the failure was copied,link="/images/post-images/2027/01/explain-error-copy-button.png"]
+
+The copied text starts like this, shortened here:
+
+[source,text]
+----
+The Jenkins build payments-api #3 failed. Find the cause and fix it.
+
+- Build: https://jenkins.example.com/job/payments-api/3/
+- Result: FAILURE
+- Repository: https://git.example.com/payments/payments-api.git
+- Branch: main
+- Commit: 8a5b4c93c4b327068d06d30fd0cea0636ce4ba19
+
+## Log of the steps that failed
+
+Stage: Test
+Command: mvn -B -ntp -pl payments-api test
+Error: script returned exit code 1
+[...]
+java.lang.NullPointerException: Cannot read field "scale" because "multiplicand" is null
+	at dev.acme.payments.CurrencyConverter.convert(CurrencyConverter.java:21)
+[...]
+----
+
+With a provider, you'll find it in the menu next to *Explain Error*.
+
+== Why Not Just Send Your Agent the Link?
+
+Today you might just give an AI agent the link to the build and ask it to find the problem and fix it.
+That works if the agent can get into your Jenkins.
+When Jenkins requires a login, the agent needs an API token, which it uses directly or through the plugin:mcp-server[MCP Server Plugin].
+If that isn't an option, *Copy for AI agent* needs no access to Jenkins, because you paste the failure yourself.
+
+Even with access, the agent reads the raw console log.
+That can be thousands of lines, and a token that a script printed is still in it.
+The plugin takes only the log lines of the steps that failed and masks the secrets it recognizes, both in what it sends to your AI provider and in what *Copy for AI agent* copies.
+
+The explanation is saved with the build, so everyone who can see the build reads the same answer without asking an agent again.
+An agent with access to Jenkins can read it too, at the build URL with `/error-explanation/api/json` at the end.
+
+== What Leaves Your Jenkins
+
+If you run Jenkins at a company, you'll want to know what goes to the AI provider.
+The plugin sends log lines from the steps that failed, not your stored credentials, environment variables or build parameters.
+If a step prints a token or a password into its log, the plugin replaces what it recognizes with `[REDACTED]` before sending.
+
+It can't catch every secret, and it doesn't know which host names or customer IDs are confidential at your company.
+You can add your own patterns for those, or choose not to send a log at all when something in it was masked.
+
+To check before you click *Explain Error*, use *Preview what is sent*.
+It shows the log lines the button would send, with the secrets already masked, and sends nothing itself.
+If logs must stay inside your network, use a model you host yourself, for example with Ollama.
+
+image::/images/post-images/2027/01/explain-error-copy-for-agent.png[The menu next to the Explain Error button with Copy for AI agent and Preview what is sent,link="/images/post-images/2027/01/explain-error-copy-for-agent.png"]
+
+An administrator sets up one AI provider for everyone, so developers don't need keys of their own.
+A team can use a different provider for the jobs in its folder, and quotas cap the number of calls to the provider per hour or per day.
+These settings cover what the plugin sends.
+What you copy with *Copy for AI agent* goes wherever you paste it.
+
+== Getting Started
+
+. Install the Explain Error Plugin from *Manage Jenkins* -> *Plugins*.
+. Open *Manage Jenkins* -> *System* and find *Explain Error Plugin Configuration*.
+. Choose an AI provider, fill in its settings and click *Test Configuration*.
+. Save, then open a failed build and click *Explain Error*.
+
+To get an explanation for every failed run of a Pipeline, add the step to your `Jenkinsfile`:
+
+[source,groovy]
+----
+post {
+    failure {
+        explainError()
+    }
+}
+----
+
+To cover all your jobs without changing a Pipeline, turn on *Automatically explain failed builds* in the plugin configuration.
+It makes at most 30 calls to the provider per hour unless you change the limit.
+
+== Experimental Features
+
+* link:https://github.com/jenkinsci/explain-error-plugin/blob/main/docs/auto-fix.md[*Auto-fix*] asks the AI for a code change and opens a pull request on GitHub, GitLab or Bitbucket. It never merges anything, so you review it like any other pull request.
+* *Azure managed identity* lets Jenkins use link:https://github.com/jenkinsci/explain-error-plugin/blob/main/docs/providers.md#azure-openai-without-an-api-key-experimental[Azure OpenAI without an API key].
+
+The link:https://github.com/jenkinsci/explain-error-plugin#readme[README] covers the rest, and link:https://github.com/jenkinsci/explain-error-plugin/blob/main/docs/security-and-privacy.md[Security and Privacy] lists exactly what is sent.
+If an explanation is wrong or a provider is missing, please link:https://github.com/jenkinsci/explain-error-plugin/issues[open an issue].
