@@ -1,0 +1,62 @@
+---
+layout: post
+title: "Verify the preview revision before you trust a Jenkins smoke test"
+tags:
+- tutorial
+- testing
+author: barotdeep
+description: "Use two Freestyle builds to reproduce a smoke test that passes against a stale preview, then block the wrong deployment revision."
+note: "Guest contribution by Deep Barot of ContextQA. The author used AI drafting assistance. A related walkthrough appeared on DEV."
+---
+
+A CI build reported a visible Dashboard, but the deployment it inspected was older than the code under review.
+We reproduced that situation with two static HTML fixtures.
+Both fixtures returned HTTP 200 and showed the same Dashboard in the browser.
+One reported the expected build revision.
+The other described an earlier revision.
+
+We then ran a build for each fixture in Jenkins 2.580.3.
+Both builds found the Dashboard.
+The stale fixture ended in `FAILURE` after the revision check, and the matching fixture ended in `SUCCESS`.
+
+== Reproduce the check in a Freestyle job
+
+Use an existing Jenkins agent with Node.js installed.
+Start with a disposable Freestyle project that checks out the
+https://github.com/contextqaai/testing-lab[public fixture repository].
+Under *Build Steps*, select *Execute shell*.
+Run this step from the repository root.
+
+[source,bash]
+----
+node docs/preview-commit/verify.mjs \
+  docs/preview-commit/stale.html \
+  b72e9c0412acbf50ec1a9444fd166f07060e71ef
+----
+
+The Node script prints the expected and observed revisions, whether the Dashboard was present, and the result.
+A stale or missing revision makes the script exit nonzero, so Jenkins marks the shell step failed.
+Replace `stale.html` with `current.html` and run the job again.
+The second build should succeed.
+
+[cols="1,1,1,1",options="header"]
+|===
+| Fixture | Dashboard present | Observed revision prefix | Jenkins result
+| Stale | Yes | `a16f02bf` | `FAILURE`
+| Matching | Yes | `b72e9c04` | `SUCCESS`
+|===
+
+The Jenkins jobs read local copies of synthetic HTML.
+The https://contextqaai.github.io/testing-lab/preview-commit/[browser exercise] serves the fixtures over HTTP.
+The https://github.com/contextqaai/testing-lab/blob/05943c036090e114ed2719a48dee504140cba413/docs/preview-commit/jenkins-receipt.json[recorded Jenkins results] include both full revision strings.
+
+== Use the check with a real deployment
+
+Pass the expected revision from the job that produced the deployment.
+If it built a synthetic merge commit, pass that revision.
+Read the observed revision from build-generated metadata at the immutable preview URL.
+A successful response with missing or different build metadata should block the check.
+
+Run the actual feature assertion against the same preview.
+Record the deployment URL, expected revision, served revision, and feature verdict in the build output.
+A reviewer can use those details to distinguish a bad deployment target from a regression in the application.
