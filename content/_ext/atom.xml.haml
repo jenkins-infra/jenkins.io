@@ -1,5 +1,3 @@
-!!! XML
-
 <?xml version='1.0' encoding='utf-8' ?>
 
 %feed{ 'xml:lang'=>'en-US', :xmlns=>'http://www.w3.org/2005/Atom' }
@@ -14,7 +12,8 @@
       - else
         %name= site.author
   - unless page.entries.empty?
-    %updated= page.entries.first.input_mtime.xmlschema
+    - latest_entry = page.entries.find { |e| e.layout == 'post' } || page.entries.first
+    %updated= (latest_entry.date || latest_entry.input_mtime).xmlschema
     <link rel="self" type="application/atom+xml" href="#{absolute_link(page.url)}" />
     <link rel="alternate" type="text/html" href="#{page.content_url}/" />
     - for entry in page.entries
@@ -27,17 +26,23 @@
       %entry
         %id #{absolute_link(entry.url)}
         %title= escape_once( entry.title )
-        %updated= entry.input_mtime.xmlschema
+        %updated= (entry.date || entry.input_mtime).xmlschema
         %published= entry.date.xmlschema
         <link rel="alternate" type="text/html" href="#{absolute_link(entry.url)}" />
-        - if ( not entry.author.nil? )
+        - entry_authors = []
+        - entry_authors << entry.author unless entry.author.nil?
+        - entry_authors.concat(Array(entry.authors)) unless entry.authors.nil?
+        - entry_authors.uniq.each do |author_ref|
           %author
-            - if ( defined?( entry.author.name ) )
-              %name= entry.author.name
-              - if ( entry.author.email )
-                %email= entry.author.email
+            - if author_ref.respond_to?(:name)
+              %name= escape_once(author_ref.name.to_s)
+              - if author_ref.respond_to?(:email) && author_ref.email
+                %email= escape_once(author_ref.email.to_s)
             - else
-              %name= entry.author
+              - author_data = site.authors && (site.authors[author_ref] || site.authors[author_ref.to_sym])
+              %name= escape_once((author_data&.name || author_ref).to_s)
+              - if author_data&.respond_to?(:email) && author_data.email
+                %email= escape_once(author_data.email.to_s)
         - if ( not entry.tags.nil? )
           - for tag in entry.tags
             %category{:term=>"#{tag}"}
