@@ -19,6 +19,11 @@ test('project outlines use rendered IDs, preserve nesting, and honor AsciiDoc de
   assert.deepEqual(renderAsciiDoc('No sections here.', '/support/', '', new Set(), { outline: true }).outline, []);
 });
 
+test('section permalinks are labelled with their heading text', () => {
+  const { html } = renderAsciiDoc('== Use `sh` & "bat"', '/participate/example/', '', new Set());
+  assert.match(html, /aria-label="Permalink to Use sh &amp; &quot;bat&quot;"/);
+});
+
 test('recent posts honor page tags and noblogs, and only appear for project layouts', () => {
   const posts = Array.from({ length: 12 }, (_, i) => ({ route: `/blog/${i}/`, tags: [{ name: 'events' }] }));
   posts.unshift({ route: '/blog/unrelated/', tags: [{ name: 'other' }] });

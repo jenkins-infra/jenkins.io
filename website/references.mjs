@@ -1,13 +1,12 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, join, relative, sep } from 'node:path';
 import { defaultTreeAdapter as tree, html } from 'parse5';
-import { renderAsciiDoc, splitFrontmatter } from './content.mjs';
+import { renderAsciiDoc, splitFrontmatter, text } from './content.mjs';
 
 export const pipelineRoot = '/doc/pipeline/steps/';
 export const extensionsRoot = '/doc/developer/extensions/';
 const compare = (a, b) => a === b ? 0 : a < b ? -1 : 1;
 const attr = (node, name) => node.attrs?.find((attribute) => attribute.name === name)?.value;
-const text = (node) => node.value ?? node.childNodes?.map(text).join('') ?? '';
 
 // The public JSON lists use the legacy filename sort (including the extension).
 function referenceOrder(a, b) {
