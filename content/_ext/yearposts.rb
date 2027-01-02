@@ -7,6 +7,8 @@ class YearPosts < Awestruct::Extensions::Posts
     posts   = []
     archive = Awestruct::Extensions::Posts::Archive.new
 
+    date_path_regex = /^#{@path_prefix}\/(?:.*\/)?(\d{4})-([01][0-9])-([0123][0-9])-([^.]+)\..*$/
+
     site.pages.each do |page|
       year, month, day, slug = nil
 
@@ -29,10 +31,10 @@ class YearPosts < Awestruct::Extensions::Posts
           day = sprintf( "%02d", date.day )
           page.date = date
           slug = $1
-          if ( page.relative_source_path =~ /^#{@path_prefix}\/(20[012][0-9])-([01][0-9])-([0123][0-9])-([^.]+)\..*$/ )
+          if ( page.relative_source_path =~ date_path_regex )
             slug = $4
           end
-        elsif ( page.relative_source_path =~ /^#{@path_prefix}\/.*\/(20[012][0-9])-([01][0-9])-([0123][0-9])-([^.]+)\..*$/ )
+        elsif ( page.relative_source_path =~ date_path_regex )
           year  = $1
           month = $2
           day   = $3
