@@ -1,0 +1,173 @@
+---
+layout: post
+title: "Introducing revisions for Jenkins controller Docker images"
+tags:
+- docker
+- cloud-native
+- containers
+- packaging
+- platform-sig
+authors:
+- markewaite
+- hlemeur
+opengraph:
+  image: /images/post-images/2027/01/introducing-revision-for-jenkins-docker-images.png
+description: >
+  This blog post introduces revisions for the official Jenkins controller Docker images
+links:
+  discourse: https://community.jenkins.io/t/container-image-versions/37893
+---
+
+image:/images/post-images/2027/01/introducing-revision-for-jenkins-docker-images.png[Introducing revisions for Jenkins controller Docker images, role=center, float=right, height=178]
+
+The official link:/doc/book/installing/docker/[Jenkins controller Docker images] are a popular way to run Jenkins.
+They provide Jenkins core together with the Java runtime, operating system packages, configuration, and startup scripts needed to run a Jenkins controller.
+
+Until now, the release of those images has been closely tied to the release of Jenkins core.
+This meant that even when an update was needed only in the Docker image environment, publishing that update was dependent on a new Jenkins core release.
+
+The Jenkins project is introducing revisions for its official controller images, allowing them to be updated independently of Jenkins core releases.
+This gives users additional choices about which Docker image they deploy and allows maintainers to update the container components without requiring a new Jenkins release.
+
+== What is changing?
+
+A Jenkins controller Docker image version will now have two components:
+
+* Jenkins core version identifies the version of Jenkins included in the image.
+* Image revision identifies a particular release of the Docker image environment containing that Jenkins version.
+
+For example, consider these image versions:
+
+----
+jenkins/jenkins:2.592.1-1
+jenkins/jenkins:2.592.1-2
+jenkins/jenkins:2.592.1-3
+----
+
+All three images contain Jenkins core LTS release 2.592.1, scheduled for release on January 6, 2027.
+However, they represent three different revisions of the Docker image.
+
+The first published controller image for a Jenkins core version starts at revision 1.
+Subsequent image-only updates increment the revision number.
+These updates can include changes to the Java runtime, operating system packages, security fixes, utilities, configuration, or startup scripts without requiring a new Jenkins core release.
+
+The Jenkins Weekly 2.595 controller image was the first published release to use this revision-based tag format, with the tag `2.595-1`.
+
+This separation allows the Jenkins project to deliver improvements and security updates to the Docker image environment more quickly.
+
+== What does this mean for Docker image tags?
+
+The introduction of image revisions also changes how some Docker tags are published.
+
+There are two important kinds of tags:
+
+* Revision-specific tags identify a particular image revision.
+* Floating tags identify the latest image revision for a particular Jenkins core version.
+
+For example, these two tags have different purposes:
+
+----
+jenkins/jenkins:2.592.1
+jenkins/jenkins:2.592.1-2
+----
+
+The tag `2.592.1-2` identifies a specific image revision. We strongly recommend using revision-specific tags for deployments.
+
+The tag `2.592.1` is a floating tag that identifies the latest available image revision for Jenkins core LTS release 2.592.1. It will point to a newer revision when one is published.
+
+A Docker tag is resolved when an image is pulled. Publishing a new image revision does not automatically update containers that are already running.
+
+The same revision-based versioning applies to all controller image variants, including Debian, Debian Slim, Alpine, Red Hat UBI, and Windows Server Core.
+
+== What are the benefits?
+
+This change provides several benefits to Jenkins users.
+
+=== Faster delivery of security updates
+
+Docker images contain more than Jenkins core.
+They also contain an operating system, Java runtime, and supporting utilities.
+
+Security vulnerabilities can be discovered in any of these components, as we've seen recently with the link:/blog/2026/11/18/mitigating-java4shell/[Java4Shell vulnerability].
+Previously, updating the official Jenkins controller Docker image to address such a vulnerability could require waiting for another Jenkins core release.
+
+With independent image revisions, maintainers can publish an updated Docker image without changing the Jenkins core version.
+
+Users can therefore receive important updates to the image environment without having to upgrade Jenkins itself.
+
+=== More predictable deployments
+
+Revision-specific tags make it possible to identify the Docker image revision being deployed.
+
+This is useful when troubleshooting, reproducing a deployment, or validating an image in a test environment before promoting it to production.
+
+Instead of relying on a tag that may point to a newer image over time, users can explicitly select the revision they have tested.
+
+== What are the alternatives for users?
+
+The new versioning scheme provides several ways to select Docker images, depending on the operational requirements of each installation.
+
+=== Pin a specific image revision
+
+For users who want to control exactly which image revision is deployed, specify both the Jenkins core version and the image revision:
+
+----
+docker pull jenkins/jenkins:2.592.1-2
+----
+
+This selects revision 2 of the Docker image containing Jenkins core 2.592.1.
+
+The Jenkins project intends to keep revision-specific tags associated with their respective image revisions when newer revisions are published.
+For strict reproducibility, users can pin the image by its digest instead.
+
+This approach is useful for production environments with controlled image promotion, compatibility testing, or change-management requirements.
+
+=== Pin the Jenkins version
+
+For users who want the latest image environment available for a particular Jenkins core version, continue using the version-only tag:
+
+----
+docker pull jenkins/jenkins:2.592.1
+----
+
+This tag follows the latest published image revision for Jenkins core 2.592.1.
+
+For example, if revision `2.592.1-3` is published after revision `2.592.1-2`, the version-only tag will point to revision 3.
+The new revision will be used the next time the image is pulled; it will not update containers that are already running.
+
+== What about existing Docker deployments?
+
+The new revision format preserves compatibility with existing Docker image references.
+
+Existing version-only tags continue to be available.
+For releases published with the new convention, those version-only tags become floating references to the latest image revision for the corresponding Jenkins core version.
+Previously published tags retain their existing behavior; they are not retroactively changed to follow the new convention.
+
+Users who have automation or deployment configurations that depend on a specific image revision should consider using revision-specific tags.
+
+For example, a deployment currently using:
+
+----
+image: jenkins/jenkins:2.592.1
+----
+
+can continue using that reference to receive the latest image revision for Jenkins core 2.592.1 the next time the image is pulled.
+
+Alternatively, a deployment that requires a specific image revision can use:
+
+----
+image: jenkins/jenkins:2.592.1-2
+----
+
+For deployments that require strict reproducibility, users can go one step further and pin the image by its digest.
+A Docker tag, including a revision-specific tag, is a convenient reference, but a digest provides the strongest guarantee that the exact same image content will be used.
+
+== Looking ahead
+
+Separating Jenkins controller Docker image releases from Jenkins core releases is an important improvement in how the Jenkins project maintains its official container images.
+
+It allows maintainers to deliver image environment improvements independently, while giving users control over whether they automatically adopt those improvements or explicitly select a tested image revision.
+
+Whether you prioritize receiving security updates quickly, maintaining a carefully controlled production environment, or following the latest Jenkins releases, the enhanced Docker image versioning provides a more flexible way to manage Jenkins deployments.
+
+For additional technical details, see jep:239[Decoupling Jenkins Docker image releases from Jenkins Core releases].
