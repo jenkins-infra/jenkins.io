@@ -7,4 +7,91 @@ references:
   title: Making your plugin behave in distributed Jenkins
 - url: https://github.com/jenkinsci/cli-channel-demo
   title: How to develop remote systems that talk to Jenkins by taking advantages of the remoting subsystem
+- url: /doc/developer/security/remoting-callables/
+  title: Remoting Callables
 ---
+
+Jenkins runs builds across a controller and one or more connected agents (potentially on different operating systems and separate JVMs).
+Plugin code—such as build steps, publishers, and `SimpleBuildStep` implementations—executes on the *controller*, so plugins must never assume local filesystem paths (`java.io.File`) or local `ProcessBuilder` calls point to the build's agent workspace.
+
+== Controller-Agent Abstractions
+
+Jenkins provides three core abstractions so plugins work identically whether a build runs on the built-in node or a remote agent:
+
+* `jenkinsdoc:hudson.FilePath[FilePath]`: Represents a file or directory on either the controller or an agent. Calling `FilePath` methods transparently delegates file operations across the agent channel.
+* `jenkinsdoc:hudson.Launcher[Launcher]`: Starts OS processes on the node where the build is running (including inside containers when wrapped by plugins such as Docker Pipeline).
+* link:https://javadoc.jenkins.io/component/remoting/hudson/remoting/VirtualChannel.html[`VirtualChannel`]: Underlying Remoting transport connecting the controller and an agent JVM.
+
+== Working with Remote Workspaces (`FilePath`)
+
+For simple operations (`exists()`, `readToString()`, `write(...)`, `mkdirs()`, `list(...)`), use `FilePath` methods directly.
+When you need to run custom Java logic on the agent filesystem (for example, parsing files locally without transferring large payloads over the channel), pass a `jenkinsdoc:hudson.FilePath.FileCallable[FileCallable]` to `FilePath#act(...)`:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.FilePath;
+import hudson.Launcher;
+import hudson.model.Run;
+import hudson.model.TaskListener;
+import hudson.remoting.VirtualChannel;
+import java.io.File;
+import java.io.IOException;
+import jenkins.MasterToSlaveFileCallable;
+import jenkins.tasks.SimpleBuildStep;
+
+public class WorkspaceAnalyzerStep implements SimpleBuildStep {
+
+    private static final class CountMatchingFiles // <1>
+            extends MasterToSlaveFileCallable<Integer> { // <2>
+        private final String suffix;
+
+        CountMatchingFiles(String suffix) {
+            this.suffix = suffix;
+        }
+
+        @Override
+        public Integer invoke(File dir, VirtualChannel channel)
+                throws IOException, InterruptedException {
+            String[] names = dir.list((parent, name) -> name.endsWith(suffix));
+            return names != null ? names.length : 0;
+        }
+    }
+
+    @Override
+    public void perform(Run<?, ?> run, FilePath workspace, Launcher launcher, TaskListener listener)
+            throws InterruptedException, IOException {
+        int count = workspace.act(new CountMatchingFiles(".log")); // <3>
+        listener.getLogger().println("Found " + count + " log files in workspace");
+    }
+}
+----
+<1> Define the callable as a `private static final class` (or a `private record` implementing `ControllerToAgentFileCallable<Integer>` on Jenkins 2.485+) rather than an anonymous inner class or lambda so it does not capture enclosing plugin state; see link:/doc/developer/extensibility/serialization-of-anonymous-classes/[How to serialize anonymous classes].
+<2> Extend `jenkinsdoc:jenkins.MasterToSlaveFileCallable[MasterToSlaveFileCallable]` (or implement `ControllerToAgentFileCallable` on Jenkins 2.485+) so the callable can only be sent from the controller to an agent, never in the reverse direction.
+<3> `workspace.act(...)` serializes `CountMatchingFiles`, runs `invoke(...)` in the agent JVM with the agent's `java.io.File`, and returns the `Integer` result to the controller.
+
+== Launching Processes on Agents (`Launcher`)
+
+Use `Launcher#launch()` to run external tools on the target node while streaming output to the build console and respecting agent environment variables:
+
+[source,java]
+----
+int exitCode = launcher.launch()
+        .cmds("git", "status", "--short") // <1>
+        .pwd(workspace) // <2>
+        .stdout(listener) // <3>
+        .join();
+if (exitCode != 0) {
+    throw new hudson.AbortException("Command failed with exit code " + exitCode);
+}
+----
+<1> Pass command arguments separately rather than concatenating a shell string to avoid quoting bugs and command injection.
+<2> Sets the working directory on the agent using the build's `FilePath`.
+<3> Streams stdout/stderr directly to the build's `TaskListener`.
+
+== Remoting Security and Node Lifecycle
+
+* **Callable role checks:** Never implement `hudson.remoting.Callable` with an empty `checkRoles(RoleChecker)` method. Always extend `jenkinsdoc:jenkins.security.MasterToSlaveCallable[MasterToSlaveCallable]` / `ControllerToAgentCallable` (or `ControllerToAgentFileCallable` for `FilePath#act`), and avoid `AgentToControllerCallable` unless strictly required and thoroughly validated. See link:/doc/developer/security/remoting-callables/[Remoting Callables] for mandatory role-check rules.
+* **Reacting to agent connections:** Implement a `jenkinsdoc:hudson.slaves.ComputerListener[ComputerListener]` annotated with `@Extension` (`onOnline`, `onOffline`, `preLaunch`) to run checks or initialize state when agents connect or disconnect.
+* **Architecture overview:** See link:/doc/developer/architecture/remoting/[Architecture: Remoting] for details on controller-agent and controller-CLI Remoting channels.

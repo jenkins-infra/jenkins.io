@@ -3,5 +3,138 @@ title: Scheduling
 summary: How Jenkins schedules tasks and how the queue works
 layout: developerchapter
 wip: true
-references: []
+references:
+- url: https://javadoc.jenkins.io/hudson/model/Queue.html
+  title: Queue Javadoc
+- url: https://javadoc.jenkins.io/hudson/model/queue/QueueTaskDispatcher.html
+  title: QueueTaskDispatcher Javadoc
+- url: https://javadoc.jenkins.io/hudson/model/queue/QueueListener.html
+  title: QueueListener Javadoc
+- url: https://javadoc.jenkins.io/hudson/model/AsyncPeriodicWork.html
+  title: AsyncPeriodicWork Javadoc
 ---
+
+Jenkins coordinates build execution and background maintenance through the build `jenkinsdoc:hudson.model.Queue[Queue]`, job `jenkinsdoc:hudson.triggers.Trigger[Trigger]` implementations, and `jenkinsdoc:hudson.model.PeriodicWork[PeriodicWork]` extensions.
+
+== How the Build Queue Works
+
+When a build or other `jenkinsdoc:hudson.model.Queue.Task[Queue.Task]` is scheduled, Jenkins places a `jenkinsdoc:hudson.model.Queue.Item[Queue.Item]` into the singleton `Queue` (`Queue.getInstance()`) rather than starting an `Executor` immediately.
+Each queued item moves through well-defined states during `Queue.maintain()`:
+
+. **`WaitingItem`:** The item is waiting for its quiet period to expire before becoming eligible to run.
+. **`BlockedItem`:** The item cannot start yet because a `QueueTaskDispatcher` or resource lock (for example, concurrent build limits) reports a `jenkinsdoc:hudson.model.queue.CauseOfBlockage[CauseOfBlockage]`.
+. **`BuildableItem`:** The item is ready to run and waiting for a matching `Node` / `Executor` (respecting label restrictions and `QueueTaskDispatcher#canTake`).
+. **`LeftItem`:** The item has either been assigned to an `Executor` to produce a `Queue.Executable` (such as a `Run`) or was cancelled.
+
+== Scheduling Tasks Programmatically
+
+To trigger a parameterized or Freestyle/Pipeline job from plugin code, call `scheduleBuild2` with a `CauseAction` (and optional `ParametersAction`) instead of instantiating builds directly:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import edu.umd.cs.findbugs.annotations.CheckForNull;
+import hudson.model.Cause;
+import hudson.model.CauseAction;
+import hudson.model.Job;
+import hudson.model.Queue;
+import jenkins.model.ParameterizedJobMixIn;
+
+public class JobScheduler {
+
+    @CheckForNull
+    public static Queue.Item triggerWithQuietPeriod(Job<?, ?> job, int quietPeriodSeconds) {
+        Cause cause = new Cause.UserIdCause(); // <1>
+        return ParameterizedJobMixIn.scheduleBuild2(job, quietPeriodSeconds, new CauseAction(cause)); // <2>
+    }
+}
+----
+<1> Always attach an appropriate `Cause` (or custom `Cause` subclass) so build history records why the run was queued.
+<2> Returns the queued `Queue.Item` (or `null` if the job is disabled or rejected by a queue decision handler).
+
+== Intercepting and Observing the Queue
+
+Plugins can influence scheduling decisions or react to queue transitions using two extension points:
+
+* `jenkinsdoc:hudson.model.queue.QueueTaskDispatcher[QueueTaskDispatcher]`: Vetoes or delays execution by returning a non-null `CauseOfBlockage` from `canRun(Queue.Item)` (blocks everywhere) or `canTake(Node, Queue.BuildableItem)` (blocks on a specific node).
+* `jenkinsdoc:hudson.model.queue.QueueListener[QueueListener]`: Receives notifications when items enter or leave `Waiting`, `Blocked`, `Buildable`, or exit the queue (`onLeft`).
+
+The following example blocks builds on a specific agent when maintenance mode is active:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import edu.umd.cs.findbugs.annotations.CheckForNull;
+import hudson.Extension;
+import hudson.model.Node;
+import hudson.model.Queue;
+import hudson.model.queue.CauseOfBlockage;
+import hudson.model.queue.QueueTaskDispatcher;
+
+@Extension
+public class MaintenanceQueueDispatcher extends QueueTaskDispatcher {
+
+    @CheckForNull
+    @Override
+    public CauseOfBlockage canTake(Node node, Queue.BuildableItem item) { // <1>
+        if (isNodeUnderMaintenance(node)) {
+            return CauseOfBlockage.fromMessage(Messages._MaintenanceQueueDispatcher_Blocked()); // <2>
+        }
+        return null; // <3>
+    }
+
+    private boolean isNodeUnderMaintenance(Node node) {
+        return false; // Replace with plugin state check
+    }
+}
+----
+<1> `canTake(Node, Queue.BuildableItem)` is called while matching a buildable item to candidate agents; override `canRun(Queue.Item)` instead when an item cannot run on any node.
+<2> Returning a `CauseOfBlockage` keeps the item in the queue and displays the localized reason in the Jenkins build queue UI.
+<3> Returning `null` allows scheduling on that node to proceed normally.
+
+NOTE: `QueueTaskDispatcher` methods run frequently inside queue maintenance under the queue lock; keep checks fast and avoid blocking I/O or network calls inside `canRun` and `canTake`.
+
+== Triggers and Periodic Background Work
+
+=== Job Triggers (`Trigger`)
+
+To schedule individual jobs periodically (similar to cron or SCM polling), extend `jenkinsdoc:hudson.triggers.Trigger[Trigger]` with a nested `@Extension` `TriggerDescriptor`.
+Jenkins evaluates each trigger's cron specification on schedule and invokes `Trigger#run()`, where your plugin calls `job.scheduleBuild2(...)` if work is needed.
+
+=== Controller Maintenance (`AsyncPeriodicWork`)
+
+For cluster-wide or plugin-level background tasks that are not tied to a single job (such as cache cleanup or telemetry sync), extend `jenkinsdoc:hudson.model.AsyncPeriodicWork[AsyncPeriodicWork]`:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import hudson.Extension;
+import hudson.model.AsyncPeriodicWork;
+import hudson.model.TaskListener;
+import java.io.IOException;
+import java.util.concurrent.TimeUnit;
+
+@Extension
+public class SampleCleanupWork extends AsyncPeriodicWork {
+
+    public SampleCleanupWork() {
+        super("Sample cache cleanup"); // <1>
+    }
+
+    @Override
+    public long getRecurrencePeriod() {
+        return TimeUnit.HOURS.toMillis(6); // <2>
+    }
+
+    @Override
+    protected void execute(TaskListener listener) throws IOException, InterruptedException {
+        listener.getLogger().println("Running periodic cleanup..."); // <3>
+    }
+}
+----
+<1> Provides the thread/log name used in Jenkins system logs (`$JENKINS_HOME/logs/tasks/`).
+<2> Runs asynchronously on the controller every 6 hours without overlapping previous runs.
+<3> Use `AsyncPeriodicWork` rather than `PeriodicWork` directly when the task performs I/O so it runs in a dedicated background thread instead of blocking the timer thread.
