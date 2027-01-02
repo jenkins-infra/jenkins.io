@@ -53,6 +53,7 @@ const shortcuts = {
 const shortcutMacros = asciidoc.Extensions.create(function () {
   for (const [name, link] of Object.entries(shortcuts)) {
     this.inlineMacro(name, function () {
+      this.match(new RegExp(`\\\\?(?<![\\w:-])${name}:([^\\s#]\\S*?)\\[(|.*?[^\\\\])\\]`));
       this.parseContentAs('text');
       this.process((parent, target, attrs) => {
         const [url, label] = link(target, attrs.text);

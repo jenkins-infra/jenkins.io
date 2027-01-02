@@ -30,6 +30,21 @@ staplerdoc:org.kohsuke.stapler.StaplerProxy[] javadoc:java.text.DecimalFormat[\`
   assert.ok(html.includes('<a href="https://docs.oracle.com/javase/8/docs/api/java/text/DecimalFormat.html"><code>DecimalFormat</code></a>'));
 });
 
+test('shortcut names inside Javadoc plugin IDs and chat addresses do not start another shortcut', () => {
+  const { html } = renderAsciiDoc(`\`jenkinsdoc:build-pipeline-plugin:au.com.centrumsystems.BuildCardExtension[]\`
+
+jenkinsdoc:jira:hudson.plugins.jira.selector.AbstractIssueSelector[]
+
+jenkinsci_gitlab-plugin:gitter.im[chat]
+
+jenkinsdoc:#isApplicable[]`, '/doc/developer/extensions/example/', '', new Set());
+  assert.ok(html.includes('<code><a href="https://javadoc.jenkins.io/plugin/build-pipeline-plugin/au/com/centrumsystems/BuildCardExtension.html">au.com.centrumsystems.BuildCardExtension in build-pipeline-plugin</a></code>'));
+  assert.ok(html.includes('<a href="https://javadoc.jenkins.io/plugin/jira/hudson/plugins/jira/selector/AbstractIssueSelector.html">hudson.plugins.jira.selector.AbstractIssueSelector in jira</a>'));
+  assert.ok(html.includes('<p>jenkinsci_gitlab-plugin:gitter.im[chat]</p>'));
+  assert.ok(html.includes('<p>jenkinsdoc:#isApplicable[]</p>'));
+  assert.doesNotMatch(html, /plugins\.jenkins\.io|issue-redirect/);
+});
+
 test('escaped shortcuts and listing blocks keep their source text', () => {
   const { html } = renderAsciiDoc(`\\plugin:escaped[]
 
