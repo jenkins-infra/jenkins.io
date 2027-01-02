@@ -6,7 +6,11 @@ import { loadProjects } from './projects.mjs';
 
 const content = new URL('../content/', import.meta.url);
 const assets = new Set();
-const loaded = loadProjects(fileURLToPath(content), 'https://legacy.example', assets);
+const profiles = new Map([
+  ['basil', { name: 'Basil Crow', avatar: 'images/avatars/basil.png', body: 'See link:/project/board/[the board].' }],
+  ['kohsuke', { name: 'Kohsuke Kawaguchi' }],
+]);
+const loaded = loadProjects(fileURLToPath(content), 'https://legacy.example', assets, profiles);
 
 test('project pages keep local canonical links, redirects, and exact file bytes', async () => {
   const { pages, files } = await loaded;
@@ -28,7 +32,13 @@ test('project pages keep local canonical links, redirects, and exact file bytes'
 test('special indexes derive data from authored templates and fixtures', async () => {
   const { pages } = await loaded;
   const byRoute = new Map(pages.map((page) => [page.route, page]));
-  assert.ok(byRoute.get('/project/board/').members.some(({ name, start }) => name === 'Basil Crow' && start === '2023/12/11'));
+  const { members } = byRoute.get('/project/board/');
+  const basil = members.find(({ id }) => id === 'basil');
+  assert.equal(basil.name, 'Basil Crow');
+  assert.equal(basil.start, '2023/12/11');
+  assert.equal(basil.avatar, 'images/avatars/basil.png');
+  assert.match(basil.html, /href="\/project\/board\/"/);
+  assert.equal(members.find(({ id }) => id === 'uhafner').name, 'uhafner');
   assert.equal(byRoute.get('/project/past-board/').founder.name, 'Kohsuke Kawaguchi');
   assert.ok(byRoute.get('/project/adopters/').companies.some(({ name }) => name === 'CERN'));
   assert.ok(assets.has('images/adopters/CERN.jpg'));

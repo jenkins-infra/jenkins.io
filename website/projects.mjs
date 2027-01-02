@@ -38,7 +38,7 @@ function hamlRows(body, name, source) {
   return match[1].trim().split('\n').map((line) => JSON.parse(line.trim().replace(/,$/, '')));
 }
 
-export async function loadProjects(contentDir, legacyOrigin, assets = new Set()) {
+export async function loadProjects(contentDir, legacyOrigin, assets, profiles) {
   const read = (source) => readFile(join(contentDir, source), 'utf8');
   const readPage = async (source) => {
     let text = await read(source);
@@ -105,20 +105,7 @@ export async function loadProjects(contentDir, legacyOrigin, assets = new Set())
 
   const blueOceanStatus = sources.includes('projects/blueocean/about/index.adoc')
     || sources.includes('projects/index.adoc') ? await read(statusInclude) : '';
-  const people = new Map();
-  async function person(id) {
-    if (!id || !/^[\w.-]+$/.test(id)) return { name: id || 'Not listed' };
-    if (!people.has(id)) {
-      const source = `_data/authors/${id}.adoc`;
-      people.set(id, readPage(source).then(({ metadata, body }) => ({
-        name: metadata.name ?? id, route: `/blog/authors/${encodeURIComponent(id.toLowerCase())}/`, body,
-      })).catch((error) => {
-        if (error.code !== 'ENOENT') throw error;
-        return { name: id };
-      }));
-    }
-    return people.get(id);
-  }
+  const person = (id) => ({ id, name: id || 'Not listed', ...profiles.get(id) });
 
   async function special(page, body) {
     const { route, source, metadata } = page;
@@ -143,17 +130,17 @@ export async function loadProjects(contentDir, legacyOrigin, assets = new Set())
     }
     if (route === '/project/board/' || route === '/project/past-board/') {
       const past = route === '/project/past-board/';
-      async function member(id, start, end, role) {
-        const { body: bio, ...profile } = await person(id);
+      function member(id, start, end, role) {
+        const { body: bio, ...profile } = person(id);
         return { ...profile, start, end, role, html: bio && render(bio, route).html };
       }
       return {
         ...page, kind: 'project-board', past,
-        founder: past ? await member('kohsuke') : undefined,
-        members: await Promise.all(hamlRows(body, past ? 'past_board_members' : 'board_members', source)
-          .map(([id, start, end]) => member(id, start, end))),
-        officers: await Promise.all(hamlRows(body, past ? 'past_officers' : 'officers', source)
-          .map(([role, id, start, end]) => member(id, start, end, role))),
+        founder: past ? member('kohsuke') : undefined,
+        members: hamlRows(body, past ? 'past_board_members' : 'board_members', source)
+          .map(([id, start, end]) => member(id, start, end)),
+        officers: hamlRows(body, past ? 'past_officers' : 'officers', source)
+          .map(([role, id, start, end]) => member(id, start, end, role)),
       };
     }
     if (route === '/project/roadmap/') {
@@ -185,9 +172,9 @@ export async function loadProjects(contentDir, legacyOrigin, assets = new Set())
     if (/^gsocproject(?:idea|[23])?$/.test(metadata.layout)) {
       page.kind = 'project-gsoc-detail';
       page.team = {
-        contributor: metadata.student ? await person(metadata.student) : null,
-        mentors: await Promise.all(list(metadata.mentors).map(person)),
-        advisors: await Promise.all(list(metadata.advisors).map(person)),
+        contributor: metadata.student ? person(metadata.student) : null,
+        mentors: list(metadata.mentors).map(person),
+        advisors: list(metadata.advisors).map(person),
       };
       page.links = Object.entries(metadata.links ?? {}).flatMap(([label, value]) => {
         const href = typeof value === 'string' && (
