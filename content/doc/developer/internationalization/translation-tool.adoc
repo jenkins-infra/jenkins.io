@@ -1,0 +1,190 @@
+---
+title: Translation tool
+layout: developer
+---
+:toc:
+
+== Introduction
+
+Translating an application is hard work, not only because you have to understand what the software does and what the developer means by each message, but also because there are often few good tools to help.
+
+The link:https://github.com/jenkinsci/jenkins/blob/master/translation-tool.pl[`translation-tool.pl`] script is a simple but useful command-line tool to help translators of Jenkins and its plugins.
+
+See link:/doc/developer/internationalization/[Internationalization and Localization] for more information about internationalization in Jenkins.
+
+== Prerequisites
+
+You need Perl to run the script, which is in the root of the link:https://github.com/jenkinsci/jenkins[Jenkins repository].
+
+== How the translation tool works
+
+The script recursively searches a directory for `Messages.properties` and `.jelly` files.
+It compares the keys in these files with those in the corresponding localized properties files.
+
+When you specify a language with `--lang` alone, the script prints a report without changing any files.
+The report uses the following labels:
+
+* `Missing` - The localized properties file is missing a key.
+* `Empty` - A key has an empty value.
+* `Unused` - The script found a key in the localized properties file that it did not find in the source file.
+* `Same` - The translated value matches the English value.
+* `Non Jenkins` - The translated value contains `Hudson`.
+
+The summary shows the number of files and keys processed and the count and percentage for each category.
+It labels `Unused` entries as `Orphan` and `Non Jenkins` entries as `NoJenkins`.
+
+== Execution and syntax
+
+Use the following syntax from the root of the Jenkins repository:
+
+----
+perl translation-tool.pl --lang=xx [options]
+----
+
+Replace `xx` with the language code for the translation.
+Use `--dir` to specify the source directory.
+The script ignores a directory passed as a positional argument, even though the help message shows `[dir]`.
+
+To display the script's help message, run:
+
+[source,bash]
+----
+perl translation-tool.pl --help
+----
+
+=== Command-line options
+
+[cols="1,3",options="header"]
+|===
+|Option
+|Description
+
+|`--help`
+|Displays the help message and exits.
+
+|`--lang=xx`
+|Specifies the language code for the translation.
+This option is required when processing translations.
+The language code cannot be `en`.
+
+|`--dir=directory`
+|Specifies the directory to search for translatable files.
+Defaults to the current directory.
+
+|`--target=directory`
+|Specifies the directory where the script reads and writes localized properties files.
+Defaults to the current directory.
+
+|`--add`
+|Creates missing properties files and adds missing keys to existing files.
+
+|`--counter`
+|With `--add`, fills each new entry with a numbered `---TranslateMe` marker followed by the English value or, if unavailable, the key.
+
+|`--remove`
+|Removes unused keys from localized properties files.
+
+|`--to-iso`
+|Converts UTF-8 sequences for Latin-1 characters to ISO-8859-1 bytes.
+Cannot be combined with `--to-ascii`.
+
+|`--to-ascii`
+|Replaces non-ASCII characters with Unicode escapes in files the script detects as UTF-8.
+
+|`--editor=command`
+|Currently unusable: the parser accepts only the bare flag, which causes the script to try to execute command `1`; `--editor=command` is rejected, so no editor can be invoked.
+
+|`--reuse=folder`
+|Currently unusable: the parser accepts only the bare flag, which does not provide a cache directory; `--reuse=folder` is rejected, so no reuse directory can be selected.
+
+|`--debug`
+|Displays debugging information while the script reads properties files.
+|===
+
+== Examples
+
+The following examples use Spanish (`es`) translations.
+The output may vary depending on the translations in your checkout.
+
+=== Find missing translations
+
+To check Jenkins core, set both `--dir` and `--target` to `core` so the script looks for translations alongside the source files:
+
+[source,bash]
+----
+perl translation-tool.pl --lang=es --dir=core --target=core
+----
+
+For example, the report for the user builds view can include these entries:
+
+----
+File: core/src/main/resources/hudson/model/User/builds_es.properties
+  Missing -> Builds
+  Unused  -> title
+----
+
+In this example, `builds.jelly` uses the key `Builds`, but `builds_es.properties` has no entry for it.
+The Spanish file still contains `title`, which the view no longer uses.
+
+=== Add missing keys
+
+To create missing properties files and add missing keys to existing files, run:
+
+[source,bash]
+----
+perl translation-tool.pl --lang=es --dir=core --target=core --add
+----
+
+For the same view, the script now reports `Adding` instead of `Missing`:
+
+----
+File: core/src/main/resources/hudson/model/User/builds_es.properties
+  Adding  -> Builds
+  Unused  -> title
+----
+
+The command appends `Builds=` to `builds_es.properties` and leaves `title` in place.
+If you run the report again before supplying a translation, it lists `Builds` as `Empty`.
+For instructions on filling in the value, see link:/doc/developer/internationalization/translate-a-properties-file/[Translate a properties file].
+
+=== Remove unused keys
+
+Review the entries marked `Unused` in the report before removing them.
+
+WARNING: The `--remove` option can also remove translations whose corresponding source values are empty or `0`.
+Run the command in a clean working tree and review the resulting changes with `git diff`.
+
+To remove unused keys from the localized properties files, run:
+
+[source,bash]
+----
+perl translation-tool.pl --lang=es --dir=core --target=core --remove
+----
+
+----
+Removing unused keys from: core/src/main/resources/hudson/model/User/builds_es.properties
+----
+
+In this example, the script removes the `title` entry and keeps `Builds`.
+The command removes unused keys from the Spanish properties files corresponding to the source files found under `core`.
+
+=== Add missing keys to a plugin
+
+Suppose you cloned Jenkins and the link:https://github.com/jenkinsci/timestamper-plugin[Timestamper plugin] into sibling directories named `jenkins` and `timestamper-plugin`.
+From the root of `timestamper-plugin`, run:
+
+[source,bash]
+----
+perl ../jenkins/translation-tool.pl --lang=es --add
+----
+
+With no `--dir` or `--target` option, the script searches the plugin directory and writes the Spanish properties files there.
+For example:
+
+----
+File: ./src/main/resources/hudson/plugins/timestamper/Messages_es.properties
+  Adding  -> Description
+  Adding  -> Timestamps
+----
+
+The script adds `Description=` and `Timestamps=` for the translator to fill in.
