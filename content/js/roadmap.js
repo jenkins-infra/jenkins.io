@@ -122,10 +122,14 @@
           hasInitiativesToDisplay = true;
           initiative.style.display = "";
         } else {
+          bootstrap.Tooltip.getInstance?.(initiative.firstElementChild)?.hide();
           initiative.style.display = "none";
         }
+        initiative.hidden = !display;
       }
 
+      categoryInitiatives[categoryId].hidden = !hasInitiativesToDisplay;
+      categoryHeaders[categoryId].hidden = !hasInitiativesToDisplay;
       if (hasInitiativesToDisplay) {
         categoryHeaders[categoryId].style.display = "";
       } else {
@@ -161,7 +165,16 @@
   }
 
   function initRoadmapFilters() {
+    const filters = document.getElementsByClassName("roadmap-filters")[0];
+    if (filters) {
+      filters.addEventListener("change", filterRoadmap);
+      filters.hidden = false;
+    }
     applyFiltersFromUrl(false);
+    filterRoadmap(false);
+    if (window.anchors) {
+      window.anchors.add("#jenkins-roadmap, #references");
+    }
   }
 
   window.filterRoadmap = filterRoadmap;
@@ -176,10 +189,15 @@
     applyFiltersFromUrl(true);
   });
 
+  window.addEventListener("pageshow", function () {
+    applyFiltersFromUrl(false);
+    filterRoadmap(false);
+  });
+
   window.addEventListener("load", function() {
     const tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
     const tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
-      return new bootstrap.Tooltip(tooltipTriggerEl);
+      return new bootstrap.Tooltip(tooltipTriggerEl, { container: "body" });
     });
   });
 })();
