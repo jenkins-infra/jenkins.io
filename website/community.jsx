@@ -72,15 +72,6 @@ function Events({ events, hrefFor }) {
   </div>;
 }
 
-function SigLinks({ links = {} }) {
-  const destinations = [
-    ['Mailing list', links.googlegroup && `https://groups.google.com/g/${links.googlegroup}`],
-    ['Gitter', links.gitter && `https://app.gitter.im/#/room/#${links.gitter}`],
-    ['Meetings', links.meetings],
-  ].filter(([, href]) => href);
-  return destinations.length > 0 && <ul>{destinations.map(([label, href]) => <li key={label}><a href={href}>{label}</a></li>)}</ul>;
-}
-
 function MemberList({ members, hrefFor }) {
   return <ul>{members.map((member) => <li key={member.id}>
     <a className="app-author-link" href={hrefFor(member.route)} data-user-name={member.name}>
@@ -149,14 +140,15 @@ export function CommunityContent({ page, hrefFor }) {
     case 'events-index': return <Events events={page.events} hrefFor={hrefFor} />;
     case 'sigs-index': return <div className="app-sigs">
       <p>This page lists active Jenkins Special Interest Groups (SIGs). See <a href="https://github.com/jenkinsci/jep/tree/master/jep/4">JEP-4</a> for how to start a SIG.</p>
-      {page.sigs.map(({ route, metadata }) => <article className="app-sigs__item" key={route}>
+      {page.sigs.map(({ route, metadata, projectSidebar }) => <article className="app-sigs__item" key={route}>
         {metadata.logo && <img src={hrefFor(metadata.logo)} width="96" height="96" style={{ objectFit: 'contain' }} alt="" loading="lazy" />}
-        <div><h2><a href={hrefFor(route)}>{metadata.title}</a></h2><p>{metadata.overview}</p><SigLinks links={metadata.links} /></div>
+        <div><h2><a href={hrefFor(route)}>{metadata.title}</a></h2><p>{metadata.overview}</p>
+          <ul>{projectSidebar.connections.map(({ label, href }) => <li key={label}><a href={hrefFor(href)}>{label}</a></li>)}</ul></div>
       </article>)}
     </div>;
     case 'sig': return <>
       {page.metadata.logo && <img src={hrefFor(page.metadata.logo)} alt="" width="160" className="img-fluid float-sm-end" />}
-      <h2>Overview</h2><p>{page.metadata.overview}</p><SigLinks links={page.metadata.links} />
+      <h2>Overview</h2><p>{page.metadata.overview}</p>
       <p><a href={hrefFor('/sigs/')}>Back to Jenkins Special Interest Groups</a></p>
       <h2 id="members">Members</h2>
       <SigRoster roster={page.roster} organizations={page.metadata.organizations} hrefFor={hrefFor} />
