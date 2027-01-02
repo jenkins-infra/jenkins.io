@@ -13,3 +13,102 @@ endif::[]
 
 = Managing Jenkins with Puppet
 
+Puppet provides declarative, repeatable host management for Jenkins controllers—ensuring package repositories, Java runtimes, `systemd` configuration, firewall rules, and Jenkins Configuration as Code (JCasC) files stay in their desired state.
+
+== Architecture for Puppet-managed controllers
+
+Modern Jenkins deployments pair Puppet for host-level provisioning with JCasC and `jenkins-plugin-cli` for application-level state:
+
+* **Host layer (Puppet):** Installs a supported OpenJDK runtime (Java 21+), configures the official Jenkins LTS OS repository, installs and pins the `jenkins` package, sets `$JENKINS_HOME` ownership, manages `systemd` drop-ins, and opens required firewall ports.
+* **Application layer (JCasC + plugin manifests):** Rather than relying on imperative Puppet CLI resources to edit users, jobs, or XML files after boot, Puppet places a `jenkins.yaml` configuration file on disk and points `CASC_JENKINS_CONFIG` to it (see link:/doc/book/managing/casc/[Configuration as Code]).
+
+== Using the `puppet/jenkins` module
+
+The community-maintained link:https://github.com/voxpupuli/puppet-jenkins[`puppet/jenkins`] module (maintained by Vox Pupuli) installs the Jenkins repository, Java runtime, package, and service out of the box:
+
+[source,puppet]
+----
+class { 'jenkins':
+  lts                => true, # <1>
+  repo               => true,
+  install_java       => true,
+  port               => 8080,
+  localstatedir      => '/var/lib/jenkins',
+  configure_firewall => true,
+}
+----
+<1> Track the Jenkins Long Term Support (LTS) repository (`lts => true`), or set `version => '2.xxx.y-1.1'` to pin an exact package release across environments.
+
+== Explicit Puppet manifests with `systemd` and JCasC
+
+Because modern Jenkins Linux packages (2.332.1+) use `systemd` drop-in files under `/etc/systemd/system/jenkins.service.d/` instead of legacy `/etc/default/jenkins` or `/etc/sysconfig/jenkins` files (see link:/doc/book/system-administration/systemd-services/[Managing systemd services]), many teams pair core Puppet resources (plus `puppet/systemd` or `file` resources) with JCasC:
+
+[source,puppet]
+----
+# Ensure Java and package prerequisites are installed before Jenkins
+package { ['fontconfig', 'openjdk-21-jre']:
+  ensure => installed,
+  before => Package['jenkins'],
+}
+
+package { 'jenkins':
+  ensure => installed,
+}
+
+# Deploy JCasC configuration into JENKINS_HOME
+file { '/var/lib/jenkins/jenkins.yaml': # <1>
+  ensure  => file,
+  owner   => 'jenkins',
+  group   => 'jenkins',
+  mode    => '0600',
+  content => @("YAML"),
+    jenkins:
+      numExecutors: 0
+      systemMessage: "Managed by Puppet and JCasC"
+    | YAML
+  require => Package['jenkins'],
+  notify  => Service['jenkins'],
+}
+
+# Manage systemd drop-in overrides (modern replacement for /etc/default/jenkins)
+file { '/etc/systemd/system/jenkins.service.d':
+  ensure => directory,
+  owner  => 'root',
+  group  => 'root',
+  mode   => '0755',
+}
+
+file { '/etc/systemd/system/jenkins.service.d/override.conf': # <2>
+  ensure  => file,
+  owner   => 'root',
+  group   => 'root',
+  mode    => '0600',
+  content => @("CONF"),
+    [Service]
+    Environment="JAVA_OPTS=-Djava.awt.headless=true -Xmx2g"
+    Environment="JENKINS_OPTS=--prefix=/jenkins"
+    Environment="CASC_JENKINS_CONFIG=/var/lib/jenkins/jenkins.yaml"
+    | CONF
+  require => Package['jenkins'],
+  notify  => [Exec['jenkins-systemd-reload'], Service['jenkins']],
+}
+
+exec { 'jenkins-systemd-reload':
+  command     => '/bin/systemctl daemon-reload',
+  refreshonly => true,
+}
+
+service { 'jenkins':
+  ensure  => running,
+  enable  => true,
+  require => File['/etc/systemd/system/jenkins.service.d/override.conf'],
+}
+----
+<1> Restrict `jenkins.yaml` permissions (`0600`, owned by `jenkins`) and source credentials via Hiera/eyaml encrypted secrets exported as environment variables rather than storing plaintext secrets in manifests.
+<2> Configure `JAVA_OPTS`, `JENKINS_OPTS`, and `CASC_JENKINS_CONFIG` via `systemd` drop-in overrides rather than legacy `/etc/default/jenkins` or `/etc/sysconfig/jenkins` files.
+
+== Compatibility and operational recommendations
+
+* **Verify module compatibility before upgrading:** Before adopting `puppet/jenkins` on new Linux releases or Java 21/25 LTS controllers, verify that the module release supports your OS version, the 2026 package signing keys (see link:/doc/book/installing/linux/[Linux installation]), and `systemd` unit overrides (`jenkins::service_override`). When legacy `config_hash` parameters target `/etc/default/jenkins` or `/etc/sysconfig/jenkins`, use a `systemd` drop-in file instead.
+* **Pair Puppet with JCasC and `jenkins-plugin-cli`:** Avoid managing security realms or jobs with legacy CLI-based Puppet resources that break when security or CSRF settings change. Pin plugin versions explicitly with `jenkins-plugin-cli` and manage controller configuration via JCasC.
+* **Back up before catalog upgrades:** Snapshot `$JENKINS_HOME` before rolling out Jenkins package or plugin version bumps (see link:/doc/book/system-administration/backing-up/[Backing-up/Restoring Jenkins] and link:/doc/book/security/securing-jenkins/[Securing Jenkins]).

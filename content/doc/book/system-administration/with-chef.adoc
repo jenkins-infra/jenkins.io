@@ -13,3 +13,94 @@ endif::[]
 
 = Managing Jenkins with Chef
 
+Chef automates provisioning and maintaining Jenkins controllers across Linux fleets by codifying OS package repositories, Java runtime dependencies, `systemd` service overrides, and declarative controller configuration.
+
+== Architecture for modern Chef-managed controllers
+
+Treat Chef as the **infrastructure and configuration delivery layer**, and let Jenkins Configuration as Code (JCasC) manage Jenkins-internal settings:
+
+. **OS packages and Java:** Chef configures the official Jenkins LTS package repository, installs a supported JDK (`openjdk-21-jre` or `java-21-openjdk`) and `fontconfig`, and installs the `jenkins` package (see link:/doc/book/installing/linux/[Linux installation requirements]).
+. **`systemd` service tuning:** On modern Debian, Ubuntu, and RHEL-family systems running Jenkins 2.332.1+, service options live in `/etc/systemd/system/jenkins.service.d/override.conf` (`JAVA_OPTS`, `JENKINS_OPTS`, `CASC_JENKINS_CONFIG`) rather than legacy `/etc/default/jenkins` or `/etc/sysconfig/jenkins` (`JENKINS_ARGS`) files (see link:/doc/book/system-administration/systemd-services/[Managing systemd services]).
+. **Declarative Jenkins configuration:** Instead of mutating `config.xml` files or driving clicks/CLI scripts on a live server, render a JCasC `jenkins.yaml` file into `$JENKINS_HOME` and install pinned plugins using `jenkins-plugin-cli` before starting the service.
+
+== Example Chef recipe (Ubuntu/Debian + JCasC + systemd)
+
+Using built-in Chef Infra Client resources keeps your cookbook minimal, idempotent, and independent of external wrapper cookbooks:
+
+[source,ruby]
+----
+# Install prerequisites and configure the Jenkins LTS APT repository
+package %w(fontconfig openjdk-21-jre ca-certificates) # <1>
+
+remote_file '/etc/apt/keyrings/jenkins-keyring.asc' do
+  source 'https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key'
+  mode '0644'
+  action :create
+end
+
+apt_repository 'jenkins' do
+  uri 'https://pkg.jenkins.io/debian-stable'
+  components ['binary/']
+  signed_by '/etc/apt/keyrings/jenkins-keyring.asc'
+end
+
+package 'jenkins' do
+  action :install
+end
+
+# Deploy JCasC configuration into JENKINS_HOME
+file '/var/lib/jenkins/jenkins.yaml' do # <2>
+  content <<~YAML
+    jenkins:
+      numExecutors: 0
+      systemMessage: "Managed by Chef and JCasC"
+  YAML
+  owner 'jenkins'
+  group 'jenkins'
+  mode '0600'
+  notifies :restart, 'service[jenkins]', :delayed
+end
+
+# Configure systemd drop-in overrides (JAVA_OPTS, JENKINS_OPTS, CASC_JENKINS_CONFIG)
+directory '/etc/systemd/system/jenkins.service.d' do
+  mode '0755'
+  recursive true
+end
+
+file '/etc/systemd/system/jenkins.service.d/override.conf' do # <3>
+  content <<~CONF
+    [Service]
+    Environment="JAVA_OPTS=-Djava.awt.headless=true -Xmx2g"
+    Environment="JENKINS_OPTS=--prefix=/jenkins"
+    Environment="CASC_JENKINS_CONFIG=/var/lib/jenkins/jenkins.yaml"
+  CONF
+  owner 'root'
+  group 'root'
+  mode '0600'
+  notifies :run, 'execute[systemctl-daemon-reload]', :immediately
+  notifies :restart, 'service[jenkins]', :delayed
+end
+
+execute 'systemctl-daemon-reload' do
+  command 'systemctl daemon-reload'
+  action :nothing
+end
+
+service 'jenkins' do
+  supports status: true, restart: true
+  action [:enable, :start]
+end
+----
+<1> Install Java and `fontconfig` before `jenkins` so the `jenkins.service` unit finds a valid JVM on first start.
+<2> Manage Jenkins configuration declaratively through JCasC (`0600` owned by `jenkins`). Store secret values in Chef Vault or encrypted data bags and inject them via environment variables referenced in `jenkins.yaml`.
+<3> Under `systemd`, configure `JAVA_OPTS` and `JENKINS_OPTS` in `/etc/systemd/system/jenkins.service.d/override.conf` (`JENKINS_OPTS` replaces legacy `JENKINS_ARGS` from SysV init scripts). Keep permissions `0600` if sensitive properties are present.
+
+NOTE: On RHEL, Rocky Linux, and Fedora hosts, use `yum_repository 'jenkins'` pointing to `https://pkg.jenkins.io/rpm-stable` with `gpgkey 'https://pkg.jenkins.io/rpm-stable/jenkins.io-2026.key'` and install `java-21-openjdk`.
+
+== Community `jenkins` cookbook and best practices
+
+If you prefer higher-level custom resources (such as `jenkins_install` or `jenkins_plugin`), check the community-maintained link:https://github.com/sous-chefs/jenkins[`sous-chefs/jenkins`] cookbook (`jenkins` on Chef Supermarket):
+
+* **Verify cookbook version and migration notes:** Current releases under Sous Chefs removed legacy `node['jenkins']` attributes in favor of custom resources (`jenkins_install`, `jenkins_executor_config`) and require Chef Infra Client 15.3+.
+* **Prefer JCasC and `jenkins-plugin-cli` over imperative CLI resources:** Running live CLI mutations during every Chef converge can break idempotency when authentication or CSRF settings change. Pin plugins cleanly and let JCasC apply controller state on reload or restart (see link:/doc/book/managing/casc/[Configuration as Code]).
+* **Test upgrades in staging:** Always pin both the Jenkins LTS package version and plugin versions, snapshot `$JENKINS_HOME` before converging upgrades (see link:/doc/book/system-administration/backing-up/[Backing-up/Restoring Jenkins]), and review link:/doc/book/security/securing-jenkins/[Securing Jenkins].
