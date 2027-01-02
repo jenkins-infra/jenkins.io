@@ -1,9 +1,57 @@
 ---
 title: Initialization and Startup
 layout: developerchapter
-wip: true
 references:
-- url: https://wiki.jenkins.io/display/JENKINS/Jenkins+Pieces+in+GitHub
-  title: >
-    Jenkins wiki: On Winstone
+- url: https://github.com/jenkinsci/winstone
+  title: Winstone on GitHub
+- url: https://github.com/jenkinsci/jenkins/blob/master/war/src/main/java/executable/Main.java
+  title: executable.Main, the entry point of java -jar jenkins.war
+- url: https://javadoc.jenkins.io/hudson/init/InitMilestone.html
+  title: InitMilestone Javadoc
+- url: https://javadoc.jenkins.io/hudson/init/Initializer.html
+  title: "@Initializer Annotation Javadoc"
 ---
+
+This chapter covers how Jenkins starts up—from launching the WAR file to running plugin initialization hooks.
+
+== Startup Lifecycle Overview
+
+Jenkins starts in three stages:
+
+. Running `java -jar jenkins.war` invokes link:https://github.com/jenkinsci/jenkins/blob/master/war/src/main/java/executable/Main.java[`executable.Main`], which starts the bundled Winstone container (see link:embedded-container/[Embedded Winstone]). External servlet containers load the WAR directly.
+. The container initializes `hudson.WebAppMain`, which resolves `JENKINS_HOME` and boots `jenkins.model.Jenkins` on a background thread while serving the startup screen.
+. Jenkins runs core and plugin startup tasks as a directed graph ordered by `hudson.init.InitMilestone` until the controller is ready to serve requests.
+
+== Initialization Milestones
+
+Core and plugins coordinate startup tasks using `hudson.init.InitMilestone` stages, which are reached in the following order:
+
+. `STARTED`: Initial milestone reached immediately at the start of initialization.
+. `PLUGINS_LISTED`: Plugin metadata has been inspected and dependencies resolved.
+. `PLUGINS_PREPARED`: Plugin classloaders are configured.
+. `PLUGINS_STARTED`: Plugins are executing, extension points are loaded, and descriptors are instantiated.
+. `EXTENSIONS_AUGMENTED`: Programmatically constructed extension point implementations have been added.
+. `SYSTEM_CONFIG_LOADED`: System configurations have been loaded from disk.
+. `SYSTEM_CONFIG_ADAPTED`: Plugins have adapted or migrated system configuration files.
+. `JOB_LOADED`: Jobs and their build records have been loaded from disk.
+. `JOB_CONFIG_ADAPTED`: Plugins have adapted or migrated job configurations.
+. `COMPLETED`: All startup tasks, including Groovy init scripts, have finished.
+
+== Hooking into Startup with `@Initializer`
+
+Plugins can run code at a specific point in startup by annotating a method with `hudson.init.Initializer` and specifying `after` and/or `before` milestones:
+
+[source,java]
+----
+import hudson.init.InitMilestone;
+import hudson.init.Initializer;
+
+public class MyPluginInit {
+    @Initializer(after = InitMilestone.JOB_LOADED)
+    public static void init() {
+        // Runs after jobs and build records are loaded from disk
+    }
+}
+----
+
+The annotated method can be `static`, or an instance method on a class annotated with `@Extension` when scheduled after `InitMilestone.PLUGINS_PREPARED`.
