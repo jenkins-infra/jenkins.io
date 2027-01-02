@@ -4,6 +4,74 @@ summary: Explains how Jenkins routes HTTP requests, and what ways to respond exi
 layout: developerchapter
 references:
 - title: Stapler Reference Documentation
-  url: https://github.com/stapler/stapler/blob/master/README.md
+  url: https://github.com/stapler/stapler/blob/master/docs/reference.adoc
 wip: true
 ---
+
+Jenkins binds its Java object model directly to HTTP URLs using the link:https://github.com/jenkinsci/stapler[Stapler] web framework.
+Instead of declaring a central table of URL routes, Stapler starts at the singleton `jenkinsdoc:jenkins.model.Jenkins[Jenkins]` root instance and recursively resolves each path segment against object properties, getters, views, and action methods.
+
+== Request Lifecycle
+
+When Jenkins receives an HTTP request, Stapler processes it in three stages:
+
+. **Routing through the object graph:** Starting at the `Jenkins` root (bound to `/`), Stapler evaluates each path segment in order—invoking matching `get*` getters, checking `staplerdoc:org.kohsuke.stapler.StaplerProxy[StaplerProxy]` / `staplerdoc:org.kohsuke.stapler.StaplerFallback[StaplerFallback]` hooks, or resolving dynamic segments via `getDynamic(...)`.
+  See link:routing/[Routing Requests] for the full evaluation rules and debugging hints.
+. **Dispatching to a view or web method:** Once the URL path is consumed (or reaches a terminal segment), Stapler either renders a matching Jelly/Groovy view (such as `index.jelly`) or invokes a `do*` web method with injected parameters such as `@QueryParameter`, `@Header`, `@AncestorInPath`, and `StaplerRequest2`.
+  See link:actions/[Web Methods] for parameter binding, HTTP verb restrictions, and Jenkins routing security requirements.
+. **Generating an HTTP response:** A web method responds by returning (or throwing) a `staplerdoc:org.kohsuke.stapler.HttpResponse[HttpResponse]`—commonly via `jenkinsdoc:hudson.util.HttpResponses[HttpResponses]` factory helpers—or by writing directly to `StaplerResponse2`.
+  See link:responses/[Responding to Requests] and link:json/[Expose HTTP API with JSON content] for response patterns and testing examples.
+
+== End-to-End Example
+
+A plugin commonly exposes a custom endpoint by implementing `jenkinsdoc:hudson.model.RootAction[RootAction]` (bound at `/<urlName>` from the `Jenkins` root) and defining one or more `do*` web methods:
+
+[source,java]
+----
+package io.jenkins.plugins.sample;
+
+import edu.umd.cs.findbugs.annotations.CheckForNull;
+import hudson.Extension;
+import hudson.model.RootAction;
+import hudson.util.HttpResponses;
+import jenkins.model.Jenkins;
+import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.POST;
+
+@Extension
+public class SampleStatusAction implements RootAction {
+
+    @CheckForNull
+    @Override
+    public String getIconFileName() {
+        return null; // <1>
+    }
+
+    @CheckForNull
+    @Override
+    public String getDisplayName() {
+        return null;
+    }
+
+    @Override
+    public String getUrlName() {
+        return "sample-status"; // <2>
+    }
+
+    @POST // <3>
+    public HttpResponse doPing(@QueryParameter(fixEmpty = true) String target) {
+        Jenkins.get().checkPermission(Jenkins.READ); // <4>
+        String label = target != null ? target : "controller";
+        return HttpResponses.plainText("Status OK for " + label); // <5>
+    }
+}
+----
+<1> Returning `null` from `getIconFileName()` and `getDisplayName()` keeps the action hidden from the main sidebar while still exposing its URL endpoint.
+<2> Stapler binds this action to `/sample-status`, so `POST /sample-status/ping?target=agent-1` invokes `doPing`.
+<3> `staplerdoc:org.kohsuke.stapler.verb.POST[@POST]` restricts the endpoint to HTTP `POST` requests so CSRF crumb protection applies automatically.
+<4> Always enforce explicit permission checks before handling the request.
+<5> `HttpResponses.plainText(...)` returns an `HttpResponse` with `text/plain` content and HTTP `200`.
+
+NOTE: Since Jenkins 2.138.4 and 2.154 (`SECURITY-595`), methods and getters must meet Jenkins's routability rules to be exposed over HTTP.
+See link:stapler-accessible-type/[Making Objects Accessible via Stapler] for details on `@StaplerAccessibleType` and `@StaplerDispatchable`.
