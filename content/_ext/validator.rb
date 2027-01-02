@@ -21,11 +21,11 @@ class Validator
       if !author.name
         warning "Missing name for author #{id}"
       end
-      valid_nickname = /[^\/]+/
+      valid_nickname = /\A[^\/\s@]+\z/ # a bare handle; the templates add the site URL
       check_format(author.twitter, valid_nickname)
       check_format(author.github, valid_nickname)
       check_format(author.linkedin, valid_nickname)
-      check_format(author.blog, /https?:\/\/.*/)
+      check_format(author.blog, /\Ahttps?:\/\/\S+\z/)
       check_social_handle_or_url(author.bluesky, BLUESKY_HANDLE_REGEXP)
       check_social_handle_or_url(author.mastodon, MASTODON_HANDLE_REGEXP)
     end
