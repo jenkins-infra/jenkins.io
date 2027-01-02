@@ -1,0 +1,113 @@
+---
+layout: section
+title: Long-running agent processes
+---
+ifdef::backend-html5[]
+:description:
+:author:
+:sectanchors:
+:toc:
+:toclevels: 4
+:hide-uri-scheme:
+ifdef::env-github[:imagesdir: ../resources]
+ifndef::env-github[:imagesdir: ../../resources]
+endif::[]
+
+= Long-running agent processes
+
+By default, Jenkins tracks processes spawned by builds and terminates any remaining background or descendant processes when a build, Pipeline `node`/`agent` block, or aborted step finishes.
+In Jenkins internals, this mechanism is implemented by `ProcessTree` (historically known as *ProcessTreeKiller*).
+
+Process termination prevents orphaned background processes from leaking memory, holding file locks, or interfering with subsequent builds on the same agent.
+However, if a job intentionally launches a daemon or long-running service that must outlive the build or stage, you need to opt that process out of `ProcessTree` cleanup.
+
+== How process tracking works
+
+When a process starts, the operating system copies the parent process's environment variables to the child.
+Jenkins takes advantage of this behavior by injecting identifying "cookie" environment variables before launching build steps:
+
+. **Cookie injection:** Every child process spawned by the build inherits these environment variables unless explicitly cleared or overridden.
+. **Cleanup scan:** When the build or `node`/`agent` block finishes (or is aborted), `ProcessTree` inspects running processes on the agent and checks their environment variables.
+. **Process termination:** Any process whose environment still matches all tracked cookie variables is terminated recursively.
+
+NOTE: Process tracking does **not** prevent a build step itself from blocking on open standard input, output, or error pipes (`stdin`, `stdout`, `stderr`). Before backgrounding a daemon, redirect or detach those file descriptors (for example, `>/dev/null 2>&1`) so the step can exit cleanly. See link:/doc/book/managing/spawning-processes/[Spawning Processes From Build] for details.
+
+=== Pipeline vs. Freestyle behavior
+
+Process tracking differs slightly between Pipeline (`node` / `agent` blocks) and Freestyle projects:
+
+[cols="24%,38%,38%",options="header",]
+|===
+|Job type |Tracked environment cookie |When cleanup runs
+
+|Jenkins Pipeline (`node` / `agent`)
+|A unique per-allocation UUID in `+JENKINS_NODE_COOKIE+` (and per-step `+JENKINS_SERVER_COOKIE+` on step abort)
+|When the `node` or `agent` block completes, or when a running step is aborted
+
+|Freestyle project
+|Build characteristic variables (`+BUILD_ID+`, `+BUILD_NUMBER+`, `+BUILD_TAG+`, `+JENKINS_SERVER_COOKIE+`, `+JOB_NAME+`, `+JOB_BASE_NAME+`)
+|When the build completes or is aborted
+|===
+
+Because each `node` or `agent` allocation (including separate `agent` stages and `parallel` branches on the same agent) receives its own `+JENKINS_NODE_COOKIE+` value:
+
+* Stages sharing a single top-level `agent` keep spawned processes alive across stages until that outer `agent` block finishes.
+* Stages with separate `agent` blocks terminate their processes as soon as each stage's `agent` block ends—before later stages finish.
+* Finishing one `parallel` branch terminates processes started by that branch without killing processes from sibling `parallel` branches running on the same agent.
+* Overriding `+BUILD_ID+` inside a Pipeline stage does **not** keep a process alive, because Pipeline `node` cleanup checks `+JENKINS_NODE_COOKIE+` rather than `+BUILD_ID+`.
+
+== Keeping a background process running
+
+=== In Jenkins Pipeline
+
+To allow a background process started in a Pipeline stage to continue running after both the stage and the Pipeline complete, override `+JENKINS_NODE_COOKIE+` (for example with `withEnv`) and detach its standard I/O streams:
+
+[source,groovy]
+----
+pipeline {
+    agent any
+    stages {
+        stage('Start service') {
+            steps {
+                withEnv(['JENKINS_NODE_COOKIE=dontKillMe']) { // <1>
+                    sh 'nohup /path/to/service >/dev/null 2>&1 &' // <2>
+                }
+            }
+        }
+    }
+}
+----
+<1> Overriding `JENKINS_NODE_COOKIE` ensures `ProcessTree` cleanup at the end of the `agent` block (or parallel branch) does not match and kill the spawned process.
+<2> Redirecting `stdout`/`stderr` (and running in the background) lets the `sh` step finish immediately without waiting for the daemon to close inherited pipes. On Windows agents, launch the process detached (for example with PowerShell `Start-Process`) inside `withEnv(['JENKINS_NODE_COOKIE=dontKillMe'])`.
+
+=== In Freestyle jobs
+
+In a Freestyle build step, change `+BUILD_ID+` before launching the detached process so `ProcessTree` no longer matches all of the build's characteristic environment variables:
+
+.Unix (Execute shell)
+[source,bash]
+----
+BUILD_ID=dontKillMe nohup /path/to/service >/dev/null 2>&1 &
+----
+
+.Windows (Execute Windows batch command)
+[source,batch]
+----
+set BUILD_ID=dontKillMe
+powershell -NoProfile -Command "Start-Process -FilePath 'C:\path\to\service.exe' -WindowStyle Hidden"
+----
+
+TIP: For long-lived services in production environments, prefer managing the service outside the build executor lifecycle (for example, via `systemd`, container orchestration, or a dedicated deployment step) rather than leaving background build processes running on build agents.
+
+== Disabling process tracking globally
+
+If `ProcessTree` termination causes an unrecoverable problem on a specific agent or platform, you can disable it globally by setting the Java system property link:/doc/book/managing/system-properties/#hudson-util-processtree-disable[`hudson.util.ProcessTree.disable`] to `true`:
+
+[source,bash]
+----
+java -Dhudson.util.ProcessTree.disable=true -jar agent.jar ...
+----
+
+* **Distributed builds:** Set `-Dhudson.util.ProcessTree.disable=true` on the **agent JVM** (or in the controller JVM's `JAVA_OPTS` if you customize controller-side execution; see link:/doc/book/system-administration/systemd-services/[Managing systemd services]).
+* **Prefer scoped overrides:** Disabling `ProcessTree` globally applies to every job on that JVM, which can lead to leaked processes from aborted or failing builds. Prefer overriding `+JENKINS_NODE_COOKIE+` (Pipeline) or `+BUILD_ID+` (Freestyle) on individual commands instead.
+* **Legacy property name:** Older versions of Jenkins/Hudson used `hudson.util.ProcessTreeKiller.disable`. Jenkins core still recognizes that legacy alias alongside `hudson.util.ProcessTree.disable`, though `hudson.util.ProcessTree.disable` is the recommended name.
