@@ -25,7 +25,7 @@ real_generate:
 
 ## Checks for broken links.
 check-broken-links: generate
-	./scripts/check-broken-links | tee build/check-broken-links.txt | (! grep BROKEN)
+	OUTPUT_DIR="$(OUTPUT_DIR)" ./scripts/check-broken-links | tee build/check-broken-links.txt | (! grep BROKEN)
 
 # Fetching and generating content from external sources
 # NOTE: Fetch only runs once until flag is reset
