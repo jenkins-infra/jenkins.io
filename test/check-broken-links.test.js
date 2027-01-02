@@ -42,16 +42,22 @@ test("link checker ignores external links and handles hostile robots.txt paths",
         "warning",
       ]);
       let text = "";
-      const timeout = setTimeout(() => checker.kill("SIGKILL"), 8000);
+      let timedOut = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        checker.kill("SIGKILL");
+      }, 8000);
       checker.stdout.on("data", (chunk) => (text += chunk));
       checker.stderr.on("data", (chunk) => (text += chunk));
       checker.once("error", reject);
       checker.once("close", (code) => {
         clearTimeout(timeout);
-        resolve({ code, text });
+        resolve({ code, signal: checker.signalCode, text, timedOut });
       });
     });
 
+    assert.equal(output.timedOut, false, "the crawler should finish before the watchdog kills it");
+    assert.notEqual(output.code, null, "the crawler should exit normally, not be killed by a signal");
     assert.notEqual(output.code, 0, "the deliberately broken internal link should fail the check");
     assert.match(output.text, /\/nested\//, "the crawler should follow same-origin links recursively");
     assert.match(output.text, /\/missing/, "the crawler should report a broken internal link");
