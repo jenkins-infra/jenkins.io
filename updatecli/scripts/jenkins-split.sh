@@ -22,12 +22,13 @@ url="https://raw.githubusercontent.com/jenkinsci/jenkins/master/core/src/main/re
 # whitespace-separated fields and so survives a plain column-count check.
 #
 # The awk filter skips comments and blank lines, keeps only three-column rows, and
-# requires column 2 to look like a version. sort --version-sort then orders the releases
-# numerically, so the answer no longer depends on the file staying in increasing order.
+# requires column 2 to look like a version. sort then splits on dots and orders the
+# first three version fields numerically, so the answer no longer depends on the file
+# staying in increasing order.
 version="$(
   curl --silent --show-error --fail --location "$url" |
     awk '$1 !~ /^#/ && NF == 3 && $2 ~ /^[0-9]+(\.[0-9]+)+$/ { print $2 }' |
-    sort --version-sort |
+    sort -t. -k1,1n -k2,2n -k3,3n |
     tail -n 1
 )"
 

@@ -1,0 +1,125 @@
+---
+layout: gsocprojectidea
+title: "Plugin Modernizer Stats with AI"
+goal: "The plugin modernizer stats dashboard shows the results of the plugin modernizer tool. However currently, the dashboard only tells us whether a plugin passed or failed modernization. This project aims to enhance the dashboard by integrating AI capabilities to provide more detailed insights, recommendations, and potential fixes for plugins that fail modernization."
+category: Platform
+year: 2027
+status: draft
+sig: platform
+mentors:
+- "krisstern"
+- "CodexRaunak"
+- "pratikmane0112"
+skills:
+- Artificial Intelligence (AI)
+- Plugin Modernizer Tools
+- Jenkins
+- Data Analytics and Visualization
+links:
+  meetings: /projects/gsoc/#office-hours
+  gitter: "jenkinsci_gsoc-sig:gitter.im"
+---
+
+== Background
+
+The plugin modernizer stats dashboard shows the results of the plugin modernizer tool. But right now, that dashboard only tells the user "this plugin passed" or "this plugin failed." It doesn't tell us the following:
+
+* How close a half-migrated plugin is to being fully modernized
+* Why a plugin keeps failing, and what to do about it
+* Which plugins should be fixed first to get the biggest improvement
+
+
+== Plan
+
+This project adds three things to fill the gap observed in the current dashboard:
+
+* Part 1: Modernization Score
+** A number from 0 to 100 showing how modernized each plugin is — not just pass/fail, but a detailed measure of progress.
+* Part 2: AI Diagnostic Advisor
+** An LLM-powered assistant built into the dashboard that explains failures, suggests fixes, and highlights ecosystem-wide patterns.
+* Part 3: Agent Skills API
+** A bridge to issue #2129 (Agent Harness)  structured API endpoints that let the CLI tool's AI agent query the intelligence layer for guidance
+
+The work is expected to span 3 repos:
+
+* plugin-modernizer-stats
+This is where most of the work happens. We add the score display, AI advisor panel, and health analytics here.
+* metadata-plugin-modernizer
+Stores json/csv per-plugin migration records (1,504 migrations tracked). We read data from here to compute scores or can be given to agent as context.
+* plugin-modernizer-tool
+ We can connect to it via the Agent Skills API so its AI harness (#2129) can ask our intelligence layer for diagnosis and priorities.
+
+The link:https://github.com/jenkins-infra/plugin-health-scoring/[Plugin Health Score] (GSoC 2022/2023) already exists at link:https://plugin-health.jenkins.io/[plugin-health.jenkins.io].
+It is important to understand that the proposed Modernization Score measures something completely different:
+
+* Rather than ignoring it, we can use its data:
+* The Health Score has a maven-parent-version probe, and we have an UpgradeNextMajorParentVersion recipe status - the AI advisor can correlate them to explain gaps
+
+
+== Details
+
+A single number from *0 to 100* that tells you how modernized a plugin is. It's computed from data that *already exists* in the metadata repository, no new data collection needed.
+
+=== Part 1: The Modernization Score
+
+==== What Goes Into the Score
+
+[cols="2,1,4,4", options="header"]
+|===
+| Signal | Weight | What It Measures | Where the Data Comes From
+
+| Recipe Coverage
+| 30%
+| What percentage of applicable recipes have been run and succeeded?
+| `successCount / totalMigrations` in plugin reports
+
+| Baseline Currency
+| 25%
+| Is the plugin's Jenkins baseline version at or near the target?
+| `jenkinsBaseline` vs `targetBaseline` in Migration records
+
+| Parent POM Version
+| 20%
+| Is the plugin using the latest parent POM?
+| `UpgradeNextMajorParentVersion` recipe status
+
+| PR Health
+| 15%
+| Are the modernization pull requests actually merged, or sitting open/closed?
+| `pullRequestStatus` (open / closed / merged) + `checkRunsSummary`
+
+| Failure Recency
+| 10%
+| Has the plugin recovered from past failures, or is it still stuck?
+| `timestamp` + `migrationStatus` across migration history
+|===
+
+==== What Gets Built
+
+* A TypeScript module in the stats repo that computes the score from each plugin's migration data
+* Score badge on each plugin's detail page (color-coded: 🟢 80–100, 🟡 50–79, 🔴 0–49)
+* Sortable score column on the plugin list page
+* New "Score Distribution" chart on the main dashboard (histogram + trend line)
+* JSON export of scores so other tools (including the agent harness) can consume them
+* Documentation explaining the formula and how to adjust weights
+
+=== Part 2: AI Diagnostic Advisor
+
+An LLM-powered assistant built into the stats dashboard that helps developers and maintainers understand what's going on with plugin modernization.
+
+* *Per-Plugin Failure Diagnosis* On each plugin's detail page, an *"Ask the Advisor"* panel that:
+** *Explains why* migrations are failing in plain English, not just error codes
+  * *Suggests what to try* e.g., "The SetupJenkinsfile failure is likely because this plugin uses a custom build script. Try running the AddCodeOwner recipe first."
+  * *Shows the impact* "Fixing this plugin's 3 failing recipes would raise its score from 42 to 78."
+
+
+=== Part 3: Agent Skills API
+
+* Issue #2129 (Agent Harness) adds an AI fallback inside the CLI tool; when a recipe step fails, the AI tries to fix it.
+* This project can give that AI the information it needs, which plugins to focus on, what's been tried before, and why things are failing.
+
+* Proposed Agent Skills (example)
+** Plugin : ansible-plugin
+** Input: A plugin name
+** Output: Its modernization score, failure history, recommended next recipe, baseline gap, and Health Score cross-reference
+** Use case: The agent harness can call this before starting work on a plugin to understand its current state and what has already been tried
