@@ -214,6 +214,10 @@ assert.match(examples, /id="gitcommit"/);
 assert.match(examples, /<pre><code class="language-groovy">/);
 for (const path of ['css/jenkins.css', 'fonts/fontawesome-webfont.woff2', 'assets/bower/jquery/jquery.min.js',
   'doc/developer/security/resources/cli_flow.svg']) assert.ok(await read(path));
+for (const page of ['', 'forks/']) {
+  assert.match(await read(`doc/developer/publishing/source-code-hosting/${page}index.html`),
+    /src="\/assets\/bower\/jquery\/jquery\.min\.js"[\s\S]*jquery\.dataTables\.min\.js/);
+}
 for (const root of referenceRoots) {
   const plugins = JSON.parse(await read(`${root.slice(1)}contents.json`));
   assert.ok(plugins.length > 1);
