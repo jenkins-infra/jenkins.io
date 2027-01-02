@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -91,4 +91,27 @@ test('refuses unowned output and links in input or output', async (t) => {
     await assert.rejects(assembleSite(root), /Unexpected link or special file/);
     await unlink(link);
   }
+});
+
+test('explains how to recover from a legacy archive self-link without replacing the site', async (t) => {
+  const { root, put, read } = await fixture(t);
+  const output = join(root, 'site');
+  const backup = join(root, 'site-backup');
+  const link = join(output, '_site');
+  await assembleSite(root);
+  await symlink('_site', link);
+  await put('react/index.html', 'Updated React home');
+
+  await assert.rejects(assembleSite(root), (error) => {
+    assert.ok(error.message.includes(`Unexpected link or special file: ${link}`));
+    assert.match(error.message, /Move the existing output directory aside or choose a new output directory/);
+    return true;
+  });
+  assert.equal(await read('site/index.html'), 'React home');
+  assert.equal(await readlink(link), '_site');
+
+  await rename(output, backup);
+  await assembleSite(root);
+  assert.equal(await read('site/index.html'), 'Updated React home');
+  assert.equal(await readlink(join(backup, '_site')), '_site');
 });
