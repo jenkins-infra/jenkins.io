@@ -104,10 +104,11 @@ function do_loaddata() {
 }
 
 function rate(version,rating) {
-  var issue = (rating <= 0) ? prompt('Issue URL from GitHub causing trouble, e.g. https://github.com/jenkinsci/jenkins/issues/12345:','') : '';
+  const issuePrompt = 'Enter the full GitHub issue URL or a Jira key like JENKINS-12345.\nA number alone refers to Jira.';
+  var issue = (rating <= 0) ? prompt(issuePrompt, '') : '';
   if (issue==null) return; // Cancelled
   if (rating <= 0 && issue == '') {
-    issue = prompt('Are you sure you do not want to provide an issue reference? It really helps us improve Jenkins.\nEnter issue number, or leave empty to skip:', '');
+    issue = prompt(`An issue reference helps us improve Jenkins.\n${issuePrompt}\nLeave blank to skip.`, '');
     if (issue==null) return; // Cancelled
   }
   var script = document.createElement('SCRIPT');
