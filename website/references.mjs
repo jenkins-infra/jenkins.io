@@ -26,21 +26,6 @@ function referenceOrder(a, b) {
   return compare(left.length, right.length) || compare(a, b);
 }
 
-export function javadocLinks(body) {
-  return body.replace(/(?<![\w\\-])jenkinsdoc:((?:[\w.-]+:){0,2})([\w.$]+)(#[^\s\[]+)?\[((?:\\.|[^\]])*)\]/g,
-    (_, scope, name, fragment = '', label) => {
-      const segments = scope.split(':').filter(Boolean);
-      const id = segments.at(-1);
-      const path = id ? `${segments[0] === 'component' ? 'component' : 'plugin'}/${id}/` : '';
-      const parts = name.split('.');
-      const classIndex = parts.findIndex((part) => !/^[a-z]/.test(part));
-      const classPath = classIndex > 0
-        ? `${parts.slice(0, classIndex).join('/')}/${parts.slice(classIndex).join('.')}.html`
-        : id ? `${name}.html` : `byShortName/${name}`;
-      return `link:https://javadoc.jenkins.io/${path}${classPath}${fragment.replaceAll('()', '--')}[${label || (id ? `${name} in ${id}` : name)}]`;
-    });
-}
-
 const element = (name, attrs = []) => tree.createElement(name, html.NS.HTML, attrs);
 
 function foldParameters(list) {
@@ -80,7 +65,7 @@ export function renderReference(body, route, legacyOrigin, assets, localRoutes, 
         element('span', [{ name: 'id', value: 'dockernode-docker-node-\uFE0F-experimental' }]), dockerHeading);
     }
   };
-  const rendered = renderAsciiDoc(pipeline ? body : javadocLinks(body), route, legacyOrigin, assets, {
+  const rendered = renderAsciiDoc(body, route, legacyOrigin, assets, {
     localRoutes, pluginLinks: true, transform,
   });
   return { ...rendered, headings };
