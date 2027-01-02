@@ -39,29 +39,29 @@ export async function loadCompatibilityPages(contentDir, authored, legacyOrigin,
 
   return Promise.all([
     page('/2.0/', '2.0.adoc'),
-    page('/artwork/', 'artwork/index.html.haml', 'artwork', { logos: await yaml('logo') }),
-    page('/awards/', 'awards.html.haml', 'awards', {
+    page('/artwork/', 'artwork/index.adoc', 'artwork', { logos: await yaml('logo') }),
+    page('/awards/', 'awards.adoc', 'awards', {
       awards: (await yaml('awards')).reverse().sort((a, b) =>
         b.year - a.year || (b.name ?? '').localeCompare(a.name ?? '')),
     }),
-    page('/books/', 'books.html.haml', 'books', {
+    page('/books/', 'books.adoc', 'books', {
       intro: adoc(await read('_partials/books.adoc'), '/books/'),
       books: (await yaml('books')).sort((a, b) => b.publication_year - a.publication_year || a.title.localeCompare(b.title)),
     }),
     page('/images/jams/ToulouseJam/README/', 'images/jams/ToulouseJam/README.asciidoc'),
     page('/license/', 'license.md'),
-    page(mailRoute, 'mailing-lists/index.html.haml', 'mailing-lists', {
+    page(mailRoute, 'mailing-lists/index.adoc', 'mailing-lists', {
       intro: await mailText('summary'),
       groups: await Promise.all(mailingLists.map(async ([title, groups]) => [title, await Promise.all(
         groups.map(async ([name, description]) => ({ name, html: description ? adoc(description, mailRoute) : await mailText(name) })),
       )])),
     }),
-    page('/participate/', 'participate/index.html.haml', 'participate'),
-    page('/participate/report-issue/redirect/', 'participate/report-issue/redirect.html.haml', 'issue-chooser'),
-    page('/plugins/', 'plugins.html.haml', 'plugin-frame'),
+    page('/participate/', 'participate/index.adoc', 'participate'),
+    page('/participate/report-issue/redirect/', 'participate/report-issue/redirect.adoc', 'issue-chooser'),
+    page('/plugins/', 'plugins.adoc', 'plugin-frame'),
     page('/stable-rc/', 'stable-rc.html'),
-    page('/template/', 'template.html.haml', 'plugin-template'),
-    page('/templates/downloads/', 'templates/downloads.html.haml', 'download-template'),
+    page('/template/', 'template.adoc', 'plugin-template'),
+    page('/templates/downloads/', 'templates/downloads.adoc', 'download-template'),
     page('/templates/updates/', 'templates/updates.adoc'),
   ]);
 }

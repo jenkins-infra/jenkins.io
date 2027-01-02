@@ -23,7 +23,7 @@ export async function loadHome(contentDir, assets, posts) {
   assets.add('images/logos/jenkins/jenkins.svg');
   assets.add('images/cdf/cdf-background-wide.jpg');
   return {
-    route: '/', source: 'index.html.haml', kind: 'home', metadata: { title: 'Jenkins' },
+    route: '/', source: '_data/indexpage/carousel.yml', kind: 'home', metadata: { title: 'Jenkins' },
     highlights, supporters, contributors, posts: posts.filter(({ kind }) => kind === 'post').slice(0, 9),
   };
 }

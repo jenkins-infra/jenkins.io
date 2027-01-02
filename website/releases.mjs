@@ -178,14 +178,15 @@ export async function loadReleases(contentDir, _legacyOrigin, assets, { checksum
       configurations: testedConfigurations(configs[key], entry.version),
     }));
     pages.push({
-      route: root, source: `${root.slice(1)}index.html.haml`, kind: 'release-changelog',
+      route: root, source: changelogData(key), kind: 'release-changelog',
       metadata: { title }, lts, releases: releases.slice(0, limit), feed: `${root}rss.xml`, showRatings: true,
     });
     const archive = lts ? 'changelog-stable-old' : 'changelog-old';
+    const historicalSource = `_partials/${lts ? 'changelog-stable' : archive}.html`;
     pages.push({
-      route: `/${archive}/`, kind: 'release-changelog', source: `${archive}/index.html.haml`,
+      route: `/${archive}/`, kind: 'release-changelog', source: historicalSource,
       metadata: { title: lts ? 'Archived LTS Changelog' : 'Changelog Archive' },
-      lts, releases: releases.slice(limit), historical: await read(`_partials/${lts ? 'changelog-stable' : archive}.html`),
+      lts, releases: releases.slice(limit), historical: await read(historicalSource),
       back: root,
     });
     for (const release of releases) {
@@ -204,7 +205,7 @@ export async function loadReleases(contentDir, _legacyOrigin, assets, { checksum
     files.set(`${root.slice(1)}rss.xml`, rss(root, lts ? entries : entries.slice(0, limit), lts, limit));
   }
   pages.push({
-    route: '/changelog-preview/', source: 'changelog-preview/index.html.haml', kind: 'release-changelog',
+    route: '/changelog-preview/', source: changelogData('weekly'), kind: 'release-changelog',
     metadata: { title: 'Changelog preview' }, back: weeklyRoot, preview: true, showRatings: true,
     releases: weekly.filter(({ version }) => compareVersions(version, byLine.weekly.version) > 0).slice(0, 30),
   });
@@ -233,7 +234,7 @@ export async function loadReleases(contentDir, _legacyOrigin, assets, { checksum
   for (const line of downloadLines) {
     const { key, thankYou, windows } = line;
     const version = byLine[key].version;
-    const source = `download/${thankYou}.html.haml`;
+    const source = `download/${thankYou}.adoc`;
     const { metadata } = splitFrontmatter(await read(source), source);
     pages.push({
       route: `/download/${thankYou}/`, source, metadata, kind: 'release-windows',
@@ -241,7 +242,7 @@ export async function loadReleases(contentDir, _legacyOrigin, assets, { checksum
     });
     for (const platform of ['macos', 'openbsd']) {
       const route = `/download/${key}/${platform}/`;
-      const source = `${route.slice(1, -1)}.html.haml`;
+      const source = `${route.slice(1, -1)}.adoc`;
       const { metadata } = splitFrontmatter(await read(source), source);
       pages.push({ route, source, metadata, kind: 'release-platform', platform, lts: key === 'lts' });
     }
@@ -251,7 +252,7 @@ export async function loadReleases(contentDir, _legacyOrigin, assets, { checksum
     });
     lines.push({ ...line, version, platforms, checksum: checksums.get(version), checksumUrl: checksumUrl(version) });
   }
-  const source = 'download/index.html.haml';
+  const source = 'download/index.adoc';
   const { metadata } = splitFrontmatter(await read(source), source);
   const cloudProviders = parse(cloudProvidersYaml);
   pages.push({

@@ -4,6 +4,7 @@ import { parseFragment, serialize } from 'parse5';
 import { linkTo, productionOrigin, renderAsciiDoc, splitFrontmatter } from './content.mjs';
 
 const perPage = 12;
+const authorIndex = 'authors/index.adoc';
 const csv = (value) => value == null ? [] : Array.isArray(value) ? value.map(String) : [String(value)];
 const authorSlug = (name) => name.normalize('NFKD').replace(/\p{Mark}/gu, '').toLowerCase().replace(/\s+/g, '-');
 const pathSegment = (name) => encodeURIComponent(name).replaceAll('%2F', '/');
@@ -90,7 +91,7 @@ export async function loadBlog(contentDir, legacyOrigin, assets, authoredPages =
   const posts = [];
   const redirects = [];
   for (const file of (await readdir(join(contentDir, 'blog'), { recursive: true })).map((path) => path.replaceAll(sep, '/')).sort()) {
-    if (!file.endsWith('.adoc')) continue;
+    if (!file.endsWith('.adoc') || file === authorIndex) continue;
     const source = `blog/${file}`;
     const match = basename(file).match(/^(\d{4})-(\d{2})-(\d{2})-(.+)\.adoc$/);
     if (!match) throw new Error(`Unexpected blog post filename: ${source}`);
@@ -199,9 +200,10 @@ export async function loadBlog(contentDir, legacyOrigin, assets, authoredPages =
     .sort(([aId, a], [bId, b]) => b.posts.length - a.posts.length || (aId < bId ? -1 : 1))
     .map(([, author]) => author);
   const directory = '/blog/authors/';
+  const source = `blog/${authorIndex}`;
+  const { metadata } = splitFrontmatter(await read(source), source);
   pages.push(
-    { route: directory, source: 'blog/authors/index.html.haml', kind: 'blog-authors', authors: contributors,
-      metadata: { title: 'Jenkins Community Blog Contributors' } },
+    { route: directory, source, kind: 'blog-authors', authors: contributors, metadata },
     { route: '/authors/', redirect: directory, kind: 'legacy-redirect', metadata: { title: 'Page moved' }, localized: [] },
   );
   return { pages, posts, events, profiles, files: new Map([

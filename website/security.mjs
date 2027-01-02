@@ -62,18 +62,19 @@ ${entries.length ? `<lastBuildDate>${published(entries[0].date)}</lastBuildDate>
 
 export async function loadSecurity(contentDir, legacyOrigin, assets) {
   const read = (source) => readFile(join(contentDir, source), 'utf8');
+  const indexSources = {
+    [advisoryIndex]: 'security/advisories.adoc',
+    '/security/issues/': 'security/issues/index.adoc',
+  };
   const sources = (await readdir(join(contentDir, 'security'), { recursive: true }))
-    .filter((file) => /\.(?:adoc|ad)$/.test(file)).map((file) => `security/${file.replaceAll(sep, '/')}`).sort();
+    .filter((file) => /\.(?:adoc|ad)$/.test(file)).map((file) => `security/${file.replaceAll(sep, '/')}`)
+    .filter((source) => !Object.values(indexSources).includes(source)).sort();
   const [documents, catalog] = await Promise.all([
     Promise.all(sources.map(async (source) => ({
       source, route: routeFor(source), ...loadFrontmatter(await read(source), source),
     }))),
     pluginCatalog(read),
   ]);
-  const indexSources = {
-    [advisoryIndex]: 'security/advisories.html.haml',
-    '/security/issues/': 'security/issues/index.html.haml',
-  };
   const issueTargets = new Map();
   for (const { route, metadata } of documents) {
     for (const { id } of metadata.issues ?? []) {
@@ -178,12 +179,14 @@ export async function loadSecurity(contentDir, legacyOrigin, assets) {
     };
   });
   advisories.sort((a, b) => b.date.localeCompare(a.date));
-  const indexPage = (route, title, kind, data) => ({
-    route, source: indexSources[route], metadata: { title }, kind, ...data,
-  });
+  async function indexPage(route, kind, data) {
+    const source = indexSources[route];
+    const { metadata } = splitFrontmatter(await read(source), source);
+    return { route, source, metadata, kind, ...data };
+  }
   pages.push(
-    indexPage(advisoryIndex, 'Security Advisories', 'security-advisories', { advisories, feedPath }),
-    indexPage('/security/issues/', 'All published security issues', 'security-issues', { issues }),
+    await indexPage(advisoryIndex, 'security-advisories', { advisories, feedPath }),
+    await indexPage('/security/issues/', 'security-issues', { issues }),
     ...issues.map(({ id, ...page }) => page),
   );
   return { pages, files: new Map([[feedPath.slice(1), feed(advisories)]]) };

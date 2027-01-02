@@ -49,11 +49,11 @@ function* walk(root, dir = '') {
   }
 }
 
-export function* legacyDocKeys(source) {
+export function* currentDocKeys(source) {
   for (const area of ['book', 'tutorials']) {
     for (const relative of walk(path.join(source, area))) {
       if (!relative.startsWith('resources/') && !path.basename(relative).startsWith('_') &&
-          /\.(adoc|html\.haml)$/.test(relative)) yield keyOf(`${area}/${relative}`)
+          relative.endsWith('.adoc')) yield keyOf(`${area}/${relative}`)
     }
   }
 }

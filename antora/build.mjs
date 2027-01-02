@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { parse, stringify } from 'yaml'
 import { compile } from 'sass'
-import { stageLine, escapeHtml, legacyDocKeys } from './stage.mjs'
+import { stageLine, escapeHtml, currentDocKeys } from './stage.mjs'
 import { asciidocIconAssets } from '../scripts/asciidoc-icon-assets.mjs'
 import { buildTimer } from '../scripts/build-timing.mjs'
 
@@ -205,7 +205,7 @@ async function main() {
   }
   const output = resolve(values['output-dir'] ?? join(buildRoot, 'antora'))
   checkDestination(output, buildRoot)
-  const checkoutDocKeys = [...new Set(legacyDocKeys(join(repo, 'content/doc')))].sort()
+  const checkoutDocKeys = [...new Set(currentDocKeys(join(repo, 'content/doc')))].sort()
   const cache = `${output}.cache.json`
   const key = snapshots ? undefined : antoraKey(manifestText, checkoutDocKeys, values.indexable)
   const inventory = () => filesUnder(output).map((path) => path.slice(output.length + 1))

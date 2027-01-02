@@ -14,7 +14,7 @@ export async function loadLegacyRedirects(contentDir) {
   const pages = [];
   for (const family of ['content', 'node', 'redirect']) {
     const files = await readdir(join(contentDir, family), { recursive: true, withFileTypes: true });
-    const paths = files.filter((file) => file.isFile() && /\.(?:adoc|html(?:\.haml)?)$/.test(file.name))
+    const paths = files.filter((file) => file.isFile() && /\.(?:adoc|html)$/.test(file.name))
       .map(({ parentPath, name }) => join(parentPath, name)).sort();
     for (const path of paths) {
       const source = relative(contentDir, path).replaceAll(sep, '/');
@@ -25,7 +25,7 @@ export async function loadLegacyRedirects(contentDir) {
         return [language.toLowerCase(), validateTarget(target, source)];
       });
       pages.push({
-        route: `/${source.replace(/\.(?:adoc|html(?:\.haml)?)$/, '').replace(/\/index$/, '')}/`,
+        route: `/${source.replace(/\.(?:adoc|html)$/, '').replace(/\/index$/, '')}/`,
         source, metadata: { title: 'Page moved' }, kind: 'legacy-redirect',
         redirect: validateTarget(metadata.redirect_url, source), localized,
       });

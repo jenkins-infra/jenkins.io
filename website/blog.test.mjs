@@ -8,9 +8,10 @@ import { loadBlog } from './blog.mjs';
 test('dated redirects occupy archive slots but are not displayed as cards or feed entries', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'jenkins-blog-'));
   t.after(() => rm(root, { recursive: true }));
-  for (const path of ['blog', 'images/avatars', '_data/authors', '_data/events']) {
+  for (const path of ['blog/authors', 'images/avatars', '_data/authors', '_data/events']) {
     await mkdir(join(root, path), { recursive: true });
   }
+  await writeFile(join(root, 'blog/authors/index.adoc'), '---\ntitle: Contributors\n---\n');
   for (let index = 1; index <= 13; index++) {
     const day = String(index).padStart(2, '0');
     await writeFile(join(root, `blog/2026-01-${day}-post-${day}.adoc`), day === '13'
@@ -27,6 +28,9 @@ test('dated redirects occupy archive slots but are not displayed as cards or fee
   assert.equal(first.next, second.route);
   assert.deepEqual(second.entries.map(({ metadata }) => metadata.title), ['Post 01']);
   assert.equal(second.previous, first.route);
+  const contributors = pages.find(({ route }) => route === '/blog/authors/');
+  assert.equal(contributors.metadata.title, 'Contributors');
+  assert.equal(contributors.source, 'blog/authors/index.adoc');
   assert.equal(second.next, null);
   assert.doesNotMatch(files.get('rss.xml'), /post-13/);
 });

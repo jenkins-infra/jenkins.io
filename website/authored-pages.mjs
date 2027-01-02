@@ -13,6 +13,13 @@ const standalone = [
   'doc/pipeline/index', 'infra/ci-redirects', 'pipeline/getting-started-pipelines',
 ];
 const chapterRoot = '/doc/developer/';
+const developerIndexes = new Map([
+  ['index', 'home'], ['book', 'book'], ['guides', 'guides'], ['javadoc', 'javadoc'],
+].map(([name, kind]) => [`doc/developer/${name}.adoc`, kind]));
+const specializedSources = new Set([
+  ...developerIndexes.keys(), 'events/index.adoc', 'sigs/index.adoc', 'solutions/index.adoc',
+  'participate/index.adoc', 'participate/report-issue/redirect.adoc',
+]);
 const partialRoot = 'doc/developer/tutorial-improve/';
 const partialFiles = ['_compile-the-plugin', '_create-a-branch', '_create-a-pull-request', '_install-apache-maven'];
 const allowedLayouts = new Set(['developer', 'developerchapter', 'developersection', 'simplepage', 'project', 'sig', 'solution', 'gsodproject']);
@@ -22,7 +29,7 @@ async function* adocFiles(dir, path) {
     if (/^[._]/.test(entry.name) || (path === 'doc/developer' && entry.name === 'extensions')) continue;
     const child = `${path}/${entry.name}`;
     if (entry.isDirectory()) yield* adocFiles(dir, child);
-    else if (entry.isFile() && /\.(adoc|md)$/.test(entry.name)) yield child;
+    else if (entry.isFile() && /\.(adoc|md)$/.test(entry.name) && !specializedSources.has(child)) yield child;
   }
 }
 
@@ -74,13 +81,13 @@ export async function loadAuthoredPages(contentDir, legacyOrigin, assets) {
     chapter.guides = entries(guides, chapter.route);
     index.get(chapter.route).chapter = chapter;
   }
-  for (const [name, kind] of [['', 'home'], ['book/', 'book'], ['guides/', 'guides'], ['javadoc/', 'javadoc']]) {
-    const route = `${chapterRoot}${name}`;
-    const source = `${route.replace(/\/$/, '').slice(1)}${name ? '' : '/index'}.html.haml`;
+  for (const [source, kind] of developerIndexes) {
+    const route = `/${source.replace(/(?:\/index)?\.adoc$/, '')}/`;
     const { metadata } = splitFrontmatter(await read(source), source);
     pages.push({ route, source, metadata, kind: `developer-${kind}` });
   }
-  const { metadata: notFound } = splitFrontmatter(await read('404.html.haml'), '404.html.haml');
-  pages.push({ route: '/404/', source: '404.html.haml', metadata: notFound, kind: 'not-found' });
+  const source = '404.adoc';
+  const { metadata: notFound } = splitFrontmatter(await read(source), source);
+  pages.push({ route: '/404/', source, metadata: notFound, kind: 'not-found' });
   return { pages, developer };
 }

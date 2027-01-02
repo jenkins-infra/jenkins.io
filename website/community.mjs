@@ -55,10 +55,10 @@ export async function loadCommunity(contentDir, authored, blog) {
     page.roster = gsodRoster(page.metadata, blog.profiles);
   }
   const pages = await Promise.all([
-    page('/events/', 'events/index.html.haml', 'events-index', { events: blog.events }),
-    page('/sigs/', 'sigs/index.html.haml', 'sigs-index', { sigs }),
-    page('/solutions/', 'solutions/index.html.haml', 'solutions-index', { solutions }),
-    page('/doc/pipeline/examples/', 'doc/pipeline/examples.html.haml', 'pipeline-examples', {
+    page('/events/', 'events/index.adoc', 'events-index', { events: blog.events }),
+    page('/sigs/', 'sigs/index.adoc', 'sigs-index', { sigs }),
+    page('/solutions/', 'solutions/index.adoc', 'solutions-index', { solutions }),
+    page('/doc/pipeline/examples/', 'doc/pipeline/examples.adoc', 'pipeline-examples', {
       examples: await loadExamples(contentDir),
     }),
     page('/doc/feedback-form/', 'doc/feedback-form.adoc', 'feedback-form'),

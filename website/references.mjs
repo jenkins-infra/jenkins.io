@@ -126,7 +126,7 @@ export async function loadReferences(contentDir, legacyOrigin, assets) {
   for (const source of steps) stepPages.push(await page(source));
   for (const source of extensions) extensionPages.push(await page(source));
   const topSteps = stepPages.filter(({ stem }) => !stem.includes('/'));
-  const indexSource = `${pipelineRoot.slice(1)}index.html.haml`;
+  const indexSource = 'doc/pipeline/_steps-index.adoc';
   const { metadata } = splitFrontmatter(await read(indexSource), indexSource);
   const index = {
     route: pipelineRoot, source: indexSource, kind: 'pipeline-reference-index', metadata, hasFeedback: true,

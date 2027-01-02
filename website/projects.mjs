@@ -5,9 +5,9 @@ import { parse } from 'yaml';
 import { linkTo, productionOrigin, renderAsciiDoc, splitFrontmatter } from './content.mjs';
 import { hasProjectSidebar } from './project-sidebar.mjs';
 
-const pageExtension = /\.(?:adoc|md|html\.haml)$/;
+const pageExtension = /\.(?:adoc|md)$/;
 const publicFile = /\.(?:adoc_text|gif|mp4|pdf|png|webm)$/;
-const routeFor = (source) => `/${source.replace(/(?:\/index)?\.(?:adoc|md|html\.haml)$/, '')}/`;
+const routeFor = (source) => `/${source.replace(/(?:\/index)?\.(?:adoc|md)$/, '')}/`;
 const list = (value) => value == null ? [] : Array.isArray(value) ? value : [value];
 const localOrigins = new Set([productionOrigin, 'https://jenkins.io', 'http://www.jenkins.io', 'http://jenkins.io']);
 const statusInclude = 'doc/book/blueocean/_blue-ocean-status.adoc';
@@ -30,12 +30,6 @@ function applicationAsciiDoc(markdown) {
     .replace(/^#{3,4}(?= )/gm, (heading) => '='.repeat(heading.length - 1))
     .replace(/^([ \t]*)[-*] /gm, (_, indent) => `${indent ? '**' : '*'} `)
     .replace(/(?<!!)\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, 'link:$2[$1]');
-}
-
-function hamlRows(body, name, source) {
-  const match = body.match(new RegExp(`^  ${name} = \\[\\n([\\s\\S]*?)^  \\]`, 'm'));
-  if (!match) throw new Error(`Missing ${name} in ${source}`);
-  return match[1].trim().split('\n').map((line) => JSON.parse(line.trim().replace(/,$/, '')));
 }
 
 export async function loadProjects(contentDir, legacyOrigin, assets, profiles) {
@@ -107,7 +101,7 @@ export async function loadProjects(contentDir, legacyOrigin, assets, profiles) {
     || sources.includes('projects/index.adoc') ? await read(statusInclude) : '';
   const person = (id) => ({ id, name: id || 'Not listed', ...profiles.get(id) });
 
-  async function special(page, body) {
+  async function special(page) {
     const { route, source, metadata } = page;
     if (/^\/projects\/gsoc\/\d{4}\/project-ideas\/$/.test(route)) {
       assets.add(ideasLogo);
@@ -130,17 +124,23 @@ export async function loadProjects(contentDir, legacyOrigin, assets, profiles) {
     }
     if (route === '/project/board/' || route === '/project/past-board/') {
       const past = route === '/project/past-board/';
-      function member(id, start, end, role) {
+      function member({ id, start, end, role }) {
         const { body: bio, ...profile } = person(id);
         return { ...profile, start, end, role, html: bio && render(bio, route).html };
       }
+      function roster(key, fields) {
+        const entries = metadata[key];
+        if (!Array.isArray(entries) || entries.some((entry) =>
+          fields.some((field) => typeof entry?.[field] !== 'string' || !entry[field].trim()))) {
+          throw new Error(`Expected ${key} with ${fields.join(', ')} in ${source}`);
+        }
+        return entries.map(member);
+      }
       return {
         ...page, kind: 'project-board', past,
-        founder: past ? member('kohsuke') : undefined,
-        members: hamlRows(body, past ? 'past_board_members' : 'board_members', source)
-          .map(([id, start, end]) => member(id, start, end)),
-        officers: hamlRows(body, past ? 'past_officers' : 'officers', source)
-          .map(([role, id, start, end]) => member(id, start, end, role)),
+        founder: past ? member({ id: 'kohsuke' }) : undefined,
+        members: roster('members', ['id', 'start', 'end']),
+        officers: roster('officers', ['id', 'start', 'end', 'role']),
       };
     }
     if (route === '/project/roadmap/') {
@@ -148,11 +148,10 @@ export async function loadProjects(contentDir, legacyOrigin, assets, profiles) {
       return { ...page, kind: 'project-roadmap', statuses: statuses.filter(({ hide }) => !hide), categories, labels };
     }
     if (route === '/projects/jam/suggest/') {
-      const action = URL.parse(body.match(/%form\{:action => '([^']+)'/)?.[1]);
+      const action = URL.parse(metadata.formAction);
       if (action?.protocol !== 'https:') throw new Error(`Invalid form action in ${source}`);
       return { ...page, kind: 'project-jam-suggest', action: action.href };
     }
-    throw new Error(`Unsupported project template: ${source} (${metadata.title})`);
   }
 
   const pages = await Promise.all(sources.map(async (source) => {
@@ -167,7 +166,8 @@ export async function loadProjects(contentDir, legacyOrigin, assets, profiles) {
     }
     if (typeof metadata.title !== 'string' || !metadata.title.trim()) throw new Error(`Missing title in ${source}`);
     const page = { route, source, metadata };
-    if (source.endsWith('.haml')) return special(page, body);
+    const specialized = await special(page);
+    if (specialized) return specialized;
     Object.assign(page, render(source.endsWith('.md') ? applicationAsciiDoc(body) : body, route, hasProjectSidebar(metadata)));
     if (/^gsocproject(?:idea|[23])?$/.test(metadata.layout)) {
       page.kind = 'project-gsoc-detail';

@@ -29,7 +29,7 @@ test('project pages keep local canonical links, redirects, and exact file bytes'
   }
 });
 
-test('special indexes derive data from authored templates and fixtures', async () => {
+test('special indexes derive data from authored front matter and fixtures', async () => {
   const { pages } = await loaded;
   const byRoute = new Map(pages.map((page) => [page.route, page]));
   const { members } = byRoute.get('/project/board/');
@@ -39,12 +39,17 @@ test('special indexes derive data from authored templates and fixtures', async (
   assert.equal(basil.avatar, 'images/avatars/basil.png');
   assert.match(basil.html, /href="\/project\/board\/"/);
   assert.equal(members.find(({ id }) => id === 'uhafner').name, 'uhafner');
+  const { officers } = byRoute.get('/project/board/');
+  assert.deepEqual(officers.map(({ role }) => role), ['Security', 'Release', 'Infrastructure', 'Events', 'Documentation']);
+  const releaseOfficer = officers.find(({ role }) => role === 'Release');
+  assert.equal(releaseOfficer.id, 'timja');
+  assert.equal(releaseOfficer.end, '2027/12/02');
   assert.equal(byRoute.get('/project/past-board/').founder.name, 'Kohsuke Kawaguchi');
   assert.ok(byRoute.get('/project/adopters/').companies.some(({ name }) => name === 'CERN'));
   assert.ok(assets.has('images/adopters/CERN.jpg'));
   assert.ok(byRoute.get('/project/roadmap/').categories.some(({ initiatives }) => initiatives.length > 0));
   assert.ok(!byRoute.get('/project/roadmap/').statuses.some(({ id }) => id === 'withdrawn'));
-  assert.match(byRoute.get('/projects/jam/suggest/').action, /^https:\/\/formspree\.io\//);
+  assert.equal(byRoute.get('/projects/jam/suggest/').action, 'https://formspree.io/jenkinsci-jam@googlegroups.com');
   const index = byRoute.get('/projects/gsoc/2026/project-ideas/');
   assert.ok(index.ideas.some(({ route }) => route.endsWith('/plugin-modernizer-stats-visualization/')));
   assert.ok(index.ideas.every(({ route }) => byRoute.has(route)));

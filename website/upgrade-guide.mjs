@@ -4,7 +4,7 @@ import { renderAsciiDoc, splitFrontmatter } from './content.mjs';
 import { compareVersions } from './releases.mjs';
 
 const root = '/doc/upgrade-guide/';
-const indexSource = 'doc/upgrade-guide.html.haml';
+const indexSource = 'doc/upgrade-guide.adoc';
 const notesDir = '_data/upgrades';
 const noteName = /^\d+-\d+-\d+\.adoc$/;
 const builtInNode = 'doc/book/managing/_built-in-node-migration.adoc';
@@ -45,9 +45,10 @@ export async function loadUpgradeGuide(contentDir, legacyOrigin, assets, stableV
     };
   }));
   const { metadata, body } = splitFrontmatter(await read(windowsSource), windowsSource);
+  const { metadata: indexMetadata } = splitFrontmatter(await read(indexSource), indexSource);
   return [{
     route: root, source: indexSource, kind: 'upgrade-guide-index',
-    metadata: { title: 'Jenkins LTS Upgrade Guide' }, lines,
+    metadata: indexMetadata, lines,
   }, ...pages, {
     route: windowsRoute, source: windowsSource, metadata,
     ...renderAsciiDoc(body, windowsRoute, legacyOrigin, assets, { localRoutes, pluginLinks: true }),
