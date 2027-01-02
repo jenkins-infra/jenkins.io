@@ -98,8 +98,8 @@ node('docker&&linux') {
                 pages_to_purge=(
                     'https://www.jenkins.io/css/jenkins.css'
                     'https://www.jenkins.io/stylesheets/styles.css'
-                    'https://www.jenkins.io/changelog-stable'
-                    'https://www.jenkins.io/changelog'
+                    'https://www.jenkins.io/changelog-stable/'
+                    'https://www.jenkins.io/changelog/'
                 )
 
                 for page in "${pages_to_purge[@]}"; do
