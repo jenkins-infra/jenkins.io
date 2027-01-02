@@ -51,7 +51,7 @@ function IconLink({ icon, title, href, share, desktopOnly }) {
 }
 
 function AuthorButtons({ author: { memberships, social } }) {
-  return (memberships?.length > 0 || social?.length > 0) && <div className="app-social-media-buttons__container">
+  return (memberships?.length > 0 || social?.length > 0) && <div className="app-social-media-buttons__container" style={{ flexWrap: 'wrap' }}>
     {memberships?.length > 0 && <ul className="app-social-media-buttons" aria-label="Special Interest Groups">
       {memberships.map(({ logo, route, title, role }) => {
         const label = `${title} ${role}`;
