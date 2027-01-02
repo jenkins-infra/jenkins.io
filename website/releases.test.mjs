@@ -56,6 +56,9 @@ test('loads all download pages, preserves redirects, and tracks their installer 
     assert.equal(digest, checksum);
     assert.equal(source, checksumUrl(version));
   }
+  for (const provider of download.cloudProviders) {
+    assert.deepEqual(Object.keys(provider).sort(), ['background', 'href', 'image', 'title']);
+  }
   assert.equal(byRoute.get('/download/thank-you-downloading-osx-installer-stable/').redirect, '/download/lts/macos');
   assert.match(byRoute.get('/download/weekly/').html, /href="\/changelog\/rss.xml"/);
   assert.match(byRoute.get('/download/verify/').html, /id="war-file-verification"/);

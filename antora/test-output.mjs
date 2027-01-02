@@ -51,6 +51,7 @@ for (const { label, line, home, patches, routes: listing } of [...routes.lines, 
   }
   const syntaxRoute = listing['book/pipeline/syntax/']
   const syntax = html(syntaxRoute)
+  assert.match(syntax, /<div id="toc" class="toc">/, `Missing Pipeline Syntax table of contents in ${line}`)
   const jenkinsfile = html(listing['book/pipeline/jenkinsfile/'])
   for (const fragment of ['agent', 'environment', 'declarative-pipeline', 'parameters']) {
     assert.ok(jenkinsfile.includes(`href="${syntaxRoute}#${fragment}"`), `Missing local link to ${fragment} in ${line}`)
@@ -85,6 +86,7 @@ assert.match(dockerHtml, /<h3 id="on-macos-and-linux">/)
 assert.doesNotMatch(html(latest.routes['book/installing/kubernetes/']), /Unresolved include directive/)
 assert.match(html(latest.routes['tutorials/']), /<h1>Tutorials overview<\/h1>/)
 const tutorial = html(latest.routes['tutorials/build-a-cpp-app-with-jenkins/'])
+assert.match(tutorial, /<div id="toc" class="toc">/)
 assert.match(tutorial, /<h2 id="prerequisites">/)
 assert.match(tutorial, /<h2 id="fork-sample-repository">/)
 assert.match(tutorial, /<h3 id="viewing-the-results">/)
