@@ -107,7 +107,8 @@ class Fetcher
   def clean_data(data)
     case data
     when Hash
-      data.transform_keys { |key| key.strip.gsub('"', '') }
+      data.reject { |key, _| key.nil? }
+          .transform_keys { |key| key.to_s.strip.gsub('"', '') }
           .transform_values { |value| clean_data(value) }
     when Array
       data.map { |item| clean_data(item) }
@@ -143,8 +144,8 @@ class Fetcher
         begin
           csv_data = CSV.parse(response.body, headers: true, liberal_parsing: true).map(&:to_h)
           if csv_data.empty?
-            puts "Warning: CSV data is empty, nothing to convert."
-            content = ''
+            puts "Warning: CSV data is empty, writing empty list."
+            content = [].to_yaml
           else
             cleaned_data = clean_data(csv_data)
             content = cleaned_data.to_yaml
@@ -189,6 +190,10 @@ class Fetcher
         dest_dir = File.expand_path(zip_dest)
         FileUtils.mkdir_p dest_dir
 
+        manifest_path = "#{destination}.manifest"
+        previous_files = File.exist?(manifest_path) ? File.readlines(manifest_path, chomp: true) : []
+        extracted_files = []
+
         Zip::File.open(destination) do |zip_file|
           zip_file.each do |f|
             raise "Zip entry #{f.name} is a symlink, which this script doesn't extract" if f.symlink?
@@ -200,8 +205,28 @@ class Fetcher
             end
             FileUtils.mkdir_p(File.dirname(fpath))
             zip_file.extract(f, fpath)
+            extracted_files << f.name unless f.directory?
           end
         end
+
+        stale_files = previous_files - extracted_files
+        stale_files.each do |rel_path|
+          next if rel_path.end_with?('.haml')
+
+          stale_path = File.expand_path(File.join(dest_dir, rel_path))
+          next unless stale_path.start_with?(dest_dir + File::SEPARATOR)
+
+          FileUtils.rm_f(stale_path) if File.file?(stale_path)
+          parent = File.dirname(stale_path)
+          while parent != dest_dir && parent.start_with?(dest_dir + File::SEPARATOR)
+            break unless Dir.exist?(parent) && Dir.empty?(parent)
+
+            Dir.rmdir(parent)
+            parent = File.dirname(parent)
+          end
+        end
+
+        File.write(manifest_path, extracted_files.empty? ? '' : "#{extracted_files.join("\n")}\n")
       end
     end
 
@@ -218,4 +243,4 @@ class Fetcher
 end
 
 
-Fetcher.new.process(RESOURCES)
+Fetcher.new.process(RESOURCES) if __FILE__ == $PROGRAM_NAME

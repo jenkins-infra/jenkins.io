@@ -28,7 +28,7 @@ COPY content content
 RUN mkdir -p ./build/_site
 COPY --from=node /usr/src/jenkinsio/build/_site/assets/bower ./build/_site/assets/bower
 COPY --from=node /usr/src/jenkinsio/build/_site/css/fonts ./build/_site/css/fonts
-RUN bundle exec ./scripts/release.rss.rb 'https://updates.jenkins.io/release-history.json' > ./build/_site/releases.rss
+RUN bundle exec ./scripts/release.rss.rb -o ./build/_site/releases.rss 'https://updates.jenkins.io/release-history.json'
 RUN bundle exec ./scripts/fetch-external-resources
 RUN make real_generate
 
