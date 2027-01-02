@@ -402,7 +402,15 @@ for (const route of [
   '/security/advisories/', '/project/board/', '/project/roadmap/', '/projects/',
 ]) assert.ok(routes.includes(route), route);
 assert.match(await read('changelog.html/index.html'), /0; url=\/changelog/);
+for (const path of ['project/board', 'project/past-board', 'blog/2010/02/02/welcome-to-continuous-blog']) {
+  const profiles = [...elements(parse(await read(`${path}/index.html`)))].filter((node) => hasClass(node, 'app-author'));
+  assert.ok(profiles.some((node) => {
+    const parts = [...elements(node)];
+    return parts.some((part) => hasClass(part, 'app-avatar__image')) && parts.some((part) => attr(part, 'aria-label') === 'GitHub');
+  }), `${path} needs author photos and social buttons`);
+}
 assert.match(await read('project/board/index.html'), /Basil Crow/);
+assert.match(await read('projects/gsoc/2026/project-ideas/index.html'), /class="app-author-link"[^>]*><span class="app-avatar"[^>]*><img/);
 const security = await read('security/index.html');
 assert.match(security, /href="\/_react-preview\/css\/font-awesome\.min\.css"/);
 for (const icon of ['important', 'warning']) assert.match(security, new RegExp(`class="fa icon-${icon}"`));

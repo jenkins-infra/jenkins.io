@@ -59,6 +59,8 @@ export async function loadBlog(contentDir, legacyOrigin, assets, authoredPages =
     if (match && !avatars.has(match[1])) avatars.set(match[1], `images/avatars/${file}`);
   }
   for (const icon of ['rss', 'x', 'linkedin', 'mastodon', 'bluesky', 'blog', 'github']) assets.add(`images/symbols/${icon}.svg`);
+  const sigs = authoredPages.filter(({ route, redirect, metadata }) =>
+    /^\/sigs\/[^/]+\/$/.test(route) && !redirect && metadata.links && metadata.logo);
   const profiles = new Map();
   for (const file of (await readdir(join(contentDir, '_data/authors'))).sort()) {
     if (!file.endsWith('.adoc')) continue;
@@ -75,8 +77,12 @@ export async function loadBlog(contentDir, legacyOrigin, assets, authoredPages =
       ['x', 'X (formerly Twitter)', metadata.twitter && `https://twitter.com/${encodeURIComponent(metadata.twitter)}`],
       ['linkedin', 'LinkedIn', metadata.linkedin && `https://www.linkedin.com/in/${encodeURIComponent(metadata.linkedin)}`],
     ].filter(([, , href]) => href);
+    const memberships = sigs.flatMap(({ route, metadata: { logo, title, leads, participants } }) => {
+      const role = leads?.includes(id) ? 'Lead' : participants?.includes(id) ? 'Participant' : null;
+      return role ? [{ route, logo, title, role }] : [];
+    }).sort((a, b) => Number(b.role === 'Lead') - Number(a.role === 'Lead'));
     profiles.set(id, {
-      name: metadata.name ?? id, route, source, avatar, social,
+      name: metadata.name ?? id, route, source, avatar, social, memberships, body,
       html: renderAsciiDoc(body, route, legacyOrigin).html,
     });
   }
@@ -189,18 +195,9 @@ export async function loadBlog(contentDir, legacyOrigin, assets, authoredPages =
   archive('/blog/', 'The Jenkins Blog', [...posts, ...redirects].sort(newestFirst));
   for (const tag of tags) archive(tag.route, `Jenkins Blog: ${tag.name}`, tag.posts, { selectedTag: tag });
   for (const author of authors) archive(author.route, author.name, author.posts, { profile: author });
-  const sigs = authoredPages.filter(({ route, redirect, metadata }) =>
-    /^\/sigs\/[^/]+\/$/.test(route) && !redirect && metadata.links && metadata.logo);
   const contributors = [...byAuthor].filter(([, author]) => author.posts.length > 0)
     .sort(([aId, a], [bId, b]) => b.posts.length - a.posts.length || (aId < bId ? -1 : 1))
-    .map(([id, { name, route, avatar, social }]) => {
-      const memberships = sigs.flatMap(({ route, metadata: { logo, title, leads, participants } }) => {
-        const role = leads?.includes(id) ? 'Lead' : participants?.includes(id) ? 'Participant' : null;
-        return role ? [{ route, logo, title, role }] : [];
-      });
-      memberships.sort((a, b) => Number(b.role === 'Lead') - Number(a.role === 'Lead'));
-      return { name, route, avatar, social, memberships };
-    });
+    .map(([, author]) => author);
   const directory = '/blog/authors/';
   pages.push(
     { route: directory, source: 'blog/authors/index.html.haml', kind: 'blog-authors', authors: contributors,
