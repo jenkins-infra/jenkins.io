@@ -1,7 +1,6 @@
 import React from 'react';
 import { parseFragment, serialize } from 'parse5';
 import rssIcon from '../content/images/symbols/rss.svg?raw';
-import { cloudProviders } from './releases.mjs';
 import { ContributorNote } from './contributor-note.jsx';
 import { HeadingPermalink } from './heading-permalink.jsx';
 
@@ -218,9 +217,9 @@ function Download({ page, hrefFor }) {
       to get a controller preconfigured to be used within the public cloud
       (e.g. bundled plugins, integrations with public cloud services, etc.).</p>
     <div className="app-info-cards app-download-page__cloud-cards">
-      {cloudProviders.map(([icon, title, href, color]) => <a className="app-info-cards__item" key={icon} href={hrefFor(href)}
-        style={{ '--card-background': color }}>
-        <div><Symbol name={icon} /></div><p>{title}</p>
+      {page.cloudProviders.map(({ image, title, href, background }) => <a className="app-info-cards__item" key={image} href={hrefFor(href)}
+        style={{ '--card-background': background }}>
+        <div><Symbol name={image} /></div><p>{title}</p>
         <span className="app-info-cards__learn-more">Learn more <ion-icon name="arrow-forward-outline" aria-hidden="true" /></span>
       </a>)}
     </div>

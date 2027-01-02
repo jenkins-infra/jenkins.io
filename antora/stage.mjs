@@ -165,7 +165,7 @@ export function stageLine({ pin, snapshot, stage, patches, base, note, image }) 
       if (/^\s*\/\/(?!\/)/.test(line)) return line
       if (/^(?:(?:ifn?def::[^[]+\[)?\s*:imagesdir:)/.test(line)) {
         imagesdir = line.match(/^(?:ifndef::[^[]+\[)?\s*:imagesdir:\s*([^\]\s]+)/)?.[1] ?? imagesdir
-        return ''
+        return null
       }
       if (/^include::_partials\/_feedback-footer\.html\[/.test(line)) {
         return 'link:https://www.jenkins.io/doc/feedback-form/[Give feedback about this page]'
@@ -289,7 +289,7 @@ ${upgradeNotes.join('\n\n')}`
     const contents = transform(`${header}${warning}${content.slice(header.length)}${append}${properties}${references}`, key).trimStart()
     const attrs = `:jenkins-stable: ${pin.line}.1\n` +
       (meta.summary ? `:description: ${String(meta.summary).replace(/\s+/g, ' ').trim()}\n` : '')
-    write(path.join(root, 'pages', file), `= ${title}\n${attrs}${contents.startsWith('ifdef::') ? '' : '\n'}${contents}\n`)
+    write(path.join(root, 'pages', file), `= ${title}\n${attrs}${/^(?:ifdef::|:[\w-]+:)/.test(contents) ? '' : '\n'}${contents}\n`)
   }
   write(path.join(root, 'nav.adoc'), `${nav.join('\n')}\n`)
   write(path.join(stage, 'antora.yml'), stringify({
