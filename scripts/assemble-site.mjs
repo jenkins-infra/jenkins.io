@@ -7,18 +7,20 @@ const siteOutputMarker = '.jenkins-site-output.json';
 const outputMarkers = [siteOutputMarker, '.jenkins-migration-output.json'];
 const antoraMarker = '.jenkins-antora-output';
 const reactMarker = '_react-preview/routes.json';
+const outputRecovery = 'Move the existing output directory aside or choose a new output directory.';
 
 export const isSiteOutputMarker = (path) => outputMarkers.includes(path);
 
-async function* inventory(root, prefix = '') {
+async function* inventory(root, { prefix = '', existingOutput = false } = {}) {
   for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
     const path = `${prefix}${entry.name}`;
     if (!entry.isFile() && !entry.isDirectory()) {
-      throw new Error(`Unexpected link or special file: ${join(root, path)}`);
+      const recovery = existingOutput ? `. ${outputRecovery}` : '';
+      throw new Error(`Unexpected link or special file: ${join(root, path)}${recovery}`);
     }
     if (entry.isDirectory()) {
       yield { path, directory: true };
-      yield* inventory(root, `${path}/`);
+      yield* inventory(root, { prefix: `${path}/`, existingOutput });
     } else {
       yield { path, directory: false };
     }
@@ -32,14 +34,14 @@ async function checkOwned(output) {
   if (!stat) return false;
   if (!stat.isDirectory()) throw new Error(`Not a staging directory: ${output}`);
   const paths = [];
-  for await (const { path, directory } of inventory(output)) paths.push(directory ? `${path}/` : path);
+  for await (const { path, directory } of inventory(output, { existingOutput: true })) paths.push(directory ? `${path}/` : path);
   if (!paths.length) return true;
   const marker = outputMarkers.find((name) => paths.includes(name));
   const manifest = marker && JSON.parse(await readFile(join(output, marker), 'utf8'));
   const owned = new Set(Array.isArray(manifest?.paths) ? manifest.paths : []);
   if (manifest?.schema !== 1 || !Array.isArray(manifest.paths)
       || paths.some((path) => path !== marker && !owned.has(path))) {
-    throw new Error(`Refusing to replace unowned staging output: ${output}. Move it aside or choose a new output directory.`);
+    throw new Error(`Refusing to replace unowned staging output: ${output}. ${outputRecovery}`);
   }
   return true;
 }
